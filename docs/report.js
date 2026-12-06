@@ -1,4 +1,4 @@
-import { calculate, DIRECTIONS, formatDate, formatDetail, formatMoney, GROUPS, isIncomeLoss, itemAmount, itemBasis, PARTY_FIELDS, roundDollar, SCOPES } from './model.js';
+import { calculate, DIRECTIONS, formatDate, formatDetail, formatMoney, GROUPS, isIncomeLoss, INSURANCE_TERMS, itemAmount, itemBasis, PARTY_FIELDS, roundDollar, SCOPES, settlementParties } from './model.js';
 
 export const escapeHtml = (input) => String(input ?? '').replace(/[&<>"']/g, (character) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -76,41 +76,60 @@ function calculation(claim, { files, includeExtras }) {
 
 const field = (value) => value ? escapeHtml(value) : '＿＿＿＿＿＿';
 
-function partyTable(draft) {
-  return `<table aria-label="立和解書人資料"><colgroup><col style="width:24%"><col style="width:38%"><col style="width:38%"></colgroup>
-    <thead><tr><th scope="col">欄位</th><th scope="col">甲方（我方）</th><th scope="col">乙方（對方）</th></tr></thead>
-    <tbody>${Object.entries(PARTY_FIELDS).map(([key, label]) => `<tr><th scope="row">${label}</th><td>${field(draft['a' + key])}</td><td>${field(draft['b' + key])}</td></tr>`).join('')}</tbody></table>`;
+function partyTable(draft, parties) {
+  const fields = Object.entries(PARTY_FIELDS).filter(([key]) =>
+    !['PoliceRef', 'Agent'].includes(key) || draft['a' + key] || draft['b' + key]);
+  return `<table class="party-table" aria-label="立和解書人資料"><colgroup><col style="width:24%"><col style="width:38%"><col style="width:38%"></colgroup>
+    <thead><tr><th scope="col">欄位</th>${parties.map(({ role }) => `<th scope="col">${role}</th>`).join('')}</tr></thead>
+    <tbody>${fields.map(([key, label]) => `<tr><th scope="row">${label}</th>${parties.map(({ side }) => `<td>${field(draft[side + key])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+
+function paymentDirection(direction, parties) {
+  if (!direction || direction === 'none') return DIRECTIONS[direction];
+  const [payer, recipient] = direction.split('-to-');
+  const roleFor = (side) => parties.find((party) => party.side === side).role;
+  return `${roleFor(payer)}給付${roleFor(recipient)}`;
 }
 
 function settlement(claim) {
   const draft = claim.settlement;
+  const parties = settlementParties(draft);
   const scope = SCOPES[draft.scope];
   const amount = draft.amount === '' ? '＿＿＿＿＿＿' : formatMoney(draft.amount);
-  const date = (value) => value ? formatDate(value) : '＿＿年＿＿月＿＿日';
+  const date = (value) => value ? `西元 ${formatDate(value)}` : '西元＿＿年＿＿月＿＿日';
+  const payment = draft.direction === 'none' ? `<p>${DIRECTIONS.none}。</p>` : `
+      <p>付款方向　${field(paymentDirection(draft.direction, parties))}　　約定金額　新臺幣 ${amount} 元整</p>
+      <p>給付方式　${field(draft.method)}　　給付期限　${date(draft.paymentDate)}</p>
+      ${draft.paymentDetails || draft.method.includes('分期') ? `<p>匯款及分期細節　${field(draft.paymentDetails)}</p>` : ''}`;
   const annex = draft.attachSchedule ? `<section class="report-annex">
-      ${reportHeader('附件　和解範圍試算明細', '約定給付金額依和解書正文')}
+      ${reportHeader('附件　和解範圍試算明細', '約定金額及結清範圍依和解書正文')}
       ${itemTable(claim, draft.scope)}
       <h3>範圍內試算結果（新臺幣元）</h3>${resultTable(calculate(claim), draft.scope)}
       <p class="report-note">依我方 ${100 - claim.liability}%、對方 ${claim.liability}% 之肇責條件試算。合計由未取整金額四捨五入至元。</p>
     </section>` : '';
   return `${reportHeader(scope.title, '和解書稿')}
-    <h3>一、立和解書人</h3>${partyTable(draft)}
+    <h3>一、立和解書人</h3>${partyTable(draft, parties)}
     <h3>二、事故事實</h3>
-    <p>事故日期　${date(claim.date)}　　事故時間　${field(draft.accidentTime)}</p>
-    <p>事故地點　${field(draft.accidentPlace)}</p><p>事實及經過　${field(draft.facts)}</p>
+    <div class="accident-details">
+      <p>事故日期　${date(claim.date)}　　事故時間　${field(draft.accidentTime)}</p>
+      <p>事故地點　${field(draft.accidentPlace)}</p>
+      ${draft.handlingRef ? `<p>處理機關及案號　${field(draft.handlingRef)}</p>` : ''}
+    </div>
+    <p>事實及經過　${field(draft.facts)}</p>
     <div class="paper-terms">
       <h3>三、和解範圍與保留權利</h3>
       <p>${scope.covered} ${scope.reserved}</p>
-      <p>雙方保留依法行使之刑事程序權利及向保險人請求給付之權利。第三人權利及各項法定期間依相關法令辦理。</p>
-      <h3>四、約定給付</h3>
-      <p>付款方向　${field(DIRECTIONS[draft.direction])}　　約定金額　新臺幣 ${amount} 元整</p>
-      <p>給付方式　${field(draft.method)}　　給付期限　${date(draft.paymentDate)}</p>
-      <h3>五、和解項目及補充約定</h3>
-      <p>${field(draft.terms)}</p><p>本書一式兩份，由雙方各執一份。</p>
+      <p>納入和解的項目　${field(draft.scopeItems)}</p>
+      <h3>四、給付及保險約定</h3>
+      ${payment}
+      <p>強制險給付約定　${field(INSURANCE_TERMS[draft.insuranceTerms])}</p>
+      <h3>五、履行及其他約定</h3>
+      <p>本書所列義務履行完畢後，雙方就約定範圍結清。刑事告訴、保險請求及第三人權利依相關法令辦理。</p>
+      <p>保留事項及其他約定　${field(draft.terms)}</p><p>本書一式兩份，由雙方各執一份。</p>
     </div>
     <div class="signature-grid">
-      <section><h3>甲方簽名或蓋章</h3><p>${field(draft.aName)}　簽章　＿＿＿＿</p></section>
-      <section><h3>乙方簽名或蓋章</h3><p>${field(draft.bName)}　簽章　＿＿＿＿</p></section>
+      ${parties.map(({ role, side }) => `<section><h3>${role}簽名或蓋章</h3><p>${field(draft[side + 'Name'])}　簽章　＿＿＿＿</p>
+      ${draft[side + 'Agent'] ? `<p>代理人　${field(draft[side + 'Agent'])}　簽章　＿＿＿＿</p>` : ''}</section>`).join('')}
       <section class="signature-other"><p>見證人　${field(draft.witness)}　簽章　＿＿＿＿</p>
       <p>簽署日期　${date(draft.signDate)}　　簽署地點　${field(draft.signPlace)}</p></section>
     </div>${annex}`;

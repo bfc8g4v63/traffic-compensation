@@ -1,5 +1,5 @@
 import { allowedFile, canPreview, listFiles, packFile, removeFiles, restoreFiles, saveFiles } from './attachments.js';
-import { BACKUP_VERSION, blankItem, calculate, formatDate, formatDetail, formatMoney, GROUPS, isIncomeLoss, itemAmount, itemBasis, makeCase, METHODS, parseBackup, PARTY_FIELDS, SCOPES, STORAGE_KEY } from './model.js';
+import { BACKUP_VERSION, blankItem, calculate, formatDate, formatDetail, formatMoney, GROUPS, isIncomeLoss, INSURANCE_TERMS, itemAmount, itemBasis, makeCase, METHODS, parseBackup, PARTY_FIELDS, SCOPES, settlementParties, STORAGE_KEY } from './model.js';
 import { breakdown, directionLabel, escapeHtml as h, renderReport } from './report.js';
 
 const $ = (id) => document.getElementById(id);
@@ -147,11 +147,15 @@ function fillForm(form, values) {
 
 function refreshDraft() {
   const draft = current().settlement;
+  for (const { role, side } of settlementParties(draft)) {
+    $(`party-${side}-heading`).textContent = `${side === 'a' ? '我方' : '對方'}（和解書${role}）`;
+  }
   const noPayment = draft.direction === 'none';
   const control = draftForm.elements;
   control.amount.disabled = noPayment;
   control.method.disabled = noPayment;
   control.paymentDate.disabled = noPayment;
+  control.paymentDetails.disabled = noPayment;
   $('scope-note').textContent = SCOPES[draft.scope].reserved;
 }
 
@@ -582,8 +586,9 @@ document.addEventListener('wheel', (event) => {
 $('group-filter').insertAdjacentHTML('beforeend', options(GROUPS));
 itemForm.elements.group.innerHTML = options(GROUPS);
 itemForm.elements.method.innerHTML = options(METHODS);
+draftForm.elements.insuranceTerms.insertAdjacentHTML('beforeend', options(INSURANCE_TERMS));
 for (const party of ['a', 'b']) {
   $(`party-${party}`).insertAdjacentHTML('beforeend', Object.entries(PARTY_FIELDS).map(([key, label]) =>
-    `<label>${label}<input name="${party + key}" ${key === 'Phone' ? 'type="tel"' : ''} maxlength="${key === 'Address' ? 200 : 100}"></label>`).join(''));
+    `<label>${label}${key === 'Agent' ? '（如有）' : ''}<input name="${party + key}" ${key === 'Phone' ? 'type="tel"' : ''} maxlength="${key === 'Address' ? 200 : key === 'PoliceRef' ? 50 : 100}"></label>`).join(''));
 }
 renderView();

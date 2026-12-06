@@ -20,7 +20,7 @@ export const roundDollar = (value) => Math.round(Number(Math.abs(value).toFixed(
 export const formatMoney = (value) => whole.format(roundDollar(value));
 export const formatDate = (date) => date ? date.replaceAll('-', '/') : '未填寫';
 export const blankItem = () => ({ id: crypto.randomUUID(), name: '', group: 'injury', method: 'fixed', amount: 0, cost: 0, visits: 1, days: 0, dayAmount: 0, evidence: '' });
-export const PARTY_FIELDS = { Name: '姓名或名稱', Id: '身分證字號或統編', Phone: '連絡電話', Address: '地址', Plate: '車牌號碼' };
+export const PARTY_FIELDS = { Name: '姓名或名稱', Id: '身分證字號或統編', Phone: '聯絡電話', Address: '地址', Plate: '車牌號碼', PoliceRef: '警方資料當事人代號', Agent: '代理人姓名' };
 export const SCOPES = {
   property: {
     title: '交通事故財物損害部分和解書',
@@ -38,12 +38,29 @@ export const SCOPES = {
     reserved: '本和解之效力以本書明列的民事賠償項目及範圍為限。其餘保留項目依本書所載約定。',
   },
 };
-export const DIRECTIONS = { 'b-to-a': '乙方給付甲方', 'a-to-b': '甲方給付乙方', none: '雙方無須另行給付' };
+export const DIRECTIONS = { 'b-to-a': '對方給付我方', 'a-to-b': '我方給付對方', none: '雙方無須另行給付' };
+export const INSURANCE_TERMS = {
+  included: '和解金額包含強制汽車責任保險給付',
+  separate: '強制汽車責任保險給付另計',
+  written: '依其他約定欄所載',
+};
+const DRAFT_DEFAULTS = {
+  ownRole: 'a', aPoliceRef: '', bPoliceRef: '', aAgent: '', bAgent: '',
+  handlingRef: '', scopeItems: '', paymentDetails: '', insuranceTerms: '',
+};
+
+// Draft fields and payment directions use a for 我方 and b for 對方.
+export function settlementParties({ ownRole }) {
+  return [
+    { role: '甲方', side: ownRole === 'b' ? 'b' : 'a' },
+    { role: '乙方', side: ownRole === 'b' ? 'a' : 'b' },
+  ];
+}
 
 export function blankSettlement() {
   const parties = {};
   for (const prefix of ['a', 'b']) for (const field of Object.keys(PARTY_FIELDS)) parties[prefix + field] = '';
-  return { ...parties, scope: 'property', accidentTime: '', accidentPlace: '', facts: '', direction: '', amount: '', method: '', paymentDate: '', terms: '', signDate: '', signPlace: '', witness: '', attachSchedule: true };
+  return { ...parties, ...DRAFT_DEFAULTS, scope: 'property', accidentTime: '', accidentPlace: '', facts: '', direction: '', amount: '', method: '', paymentDate: '', terms: '', signDate: '', signPlace: '', witness: '', attachSchedule: true };
 }
 
 export function makeCase(name = '新案件', date = '', notes = '') {
@@ -111,8 +128,11 @@ function validDate(date) {
 function validSettlement(draft) {
   if (!draft || !Object.hasOwn(SCOPES, draft.scope)) return false;
   const textFields = Object.keys(blankSettlement()).filter((key) => !['amount', 'attachSchedule'].includes(key));
-  return textFields.every((key) => validText(draft[key], key === 'terms' ? 1200 : key === 'facts' ? 1000 : 200)) &&
+  const limits = { terms: 1200, facts: 1000, scopeItems: 600, paymentDetails: 600, aPoliceRef: 50, bPoliceRef: 50 };
+  return textFields.every((key) => validText(draft[key], limits[key] ?? 200)) &&
     (draft.accidentTime === '' || /^([01]\d|2[0-3]):[0-5]\d$/.test(draft.accidentTime)) &&
+    ['a', 'b'].includes(draft.ownRole) &&
+    (draft.insuranceTerms === '' || Object.hasOwn(INSURANCE_TERMS, draft.insuranceTerms)) &&
     (draft.direction === '' || Object.hasOwn(DIRECTIONS, draft.direction)) &&
     (draft.amount === '' || validInteger(draft.amount, 0, 999999999999)) &&
     (draft.direction !== 'none' || draft.amount === '' || draft.amount === 0) &&
@@ -150,7 +170,8 @@ function normalizeCase(claim, version) {
     return { id, name, group, method: item.method, amount: item.amount, cost, visits, days, dayAmount, evidence };
   });
   const defaults = blankSettlement();
+  const savedDraft = { ...DRAFT_DEFAULTS, ...claim.settlement };
   const settlement = claim.settlement === undefined && version === 1 ? defaults
-    : Object.fromEntries(Object.keys(defaults).map((key) => [key, claim.settlement?.[key]]));
+    : Object.fromEntries(Object.keys(defaults).map((key) => [key, savedDraft[key]]));
   return { id, name, date, notes, liability, months, elapsed, insurance, items, settlement, updatedAt };
 }

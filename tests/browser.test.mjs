@@ -164,10 +164,26 @@ test('案件、明細、日期滾輪、附件與備份可在瀏覽器操作', as
     await page.getByRole('button', { name: '關閉' }).click();
     await page.getByLabel('事故時間').fill('16:40');
     await page.getByLabel('事故地點').fill('中山路口');
+    await page.getByLabel('處理機關及案號').fill('測試分局／測試案件 01');
+    await page.locator('#party-a [name="aName"]').fill('我方測試姓名');
+    await page.locator('#party-b [name="bName"]').fill('對方測試姓名');
+    await page.getByRole('region', { name: '我方（和解書甲方）', exact: true }).getByLabel('警方資料當事人代號').fill('B');
+    await page.locator('#party-b [name="bPoliceRef"]').fill('A');
+    await page.getByLabel('和解書中的我方稱謂').selectOption('b');
+    await page.getByRole('heading', { name: '我方（和解書乙方）' }).waitFor();
+    assert.equal(await page.locator('#party-a [name="aName"]').inputValue(), '我方測試姓名');
     await page.getByLabel('付款方向').selectOption('b-to-a');
     await page.getByLabel('約定和解金額').fill('2000');
+    await page.getByLabel('納入和解的項目').fill('車輛修復費用');
+    await page.getByLabel('匯款及分期細節').fill('兩期各給付新臺幣 1,000 元');
+    await page.getByLabel('強制險給付約定').selectOption('separate');
     await page.getByRole('button', { name: '預覽和解書' }).click();
     assert.match(await page.locator('#report-preview').innerText(), /16:40[\s\S]*2,000/);
+    const parties = page.locator('#report-preview').getByRole('table', { name: '立和解書人資料' });
+    assert.deepEqual(await parties.getByRole('row', { name: /姓名或名稱/ }).getByRole('cell').allTextContents(), ['對方測試姓名', '我方測試姓名']);
+    assert.deepEqual(await parties.getByRole('row', { name: /警方資料當事人代號/ }).getByRole('cell').allTextContents(), ['A', 'B']);
+    assert.match(await page.locator('#report-preview').innerText(), /甲方給付乙方[\s\S]*甲方簽名或蓋章[\s\S]*對方測試姓名[\s\S]*乙方簽名或蓋章[\s\S]*我方測試姓名/);
+    assert.match(await page.locator('#report-preview').innerText(), /測試分局[\s\S]*車輛修復費用[\s\S]*兩期各給付新臺幣 1,000 元[\s\S]*強制汽車責任保險給付另計/);
     await page.getByRole('button', { name: '關閉' }).click();
     await page.reload();
     await page.getByRole('button', { name: '案件管理' }).click();
@@ -177,6 +193,12 @@ test('案件、明細、日期滾輪、附件與備份可在瀏覽器操作', as
     await page.getByRole('button', { name: '匯出備份' }).click();
     const backup = await (await pending).path();
     const contents = JSON.parse(await readFile(backup, 'utf8'));
+    const restoredDraft = contents.cases.find((claim) => claim.name === '道路事故測試案').settlement;
+    assert.equal(restoredDraft.ownRole, 'b');
+    assert.equal(restoredDraft.aPoliceRef, 'B');
+    assert.equal(restoredDraft.bPoliceRef, 'A');
+    assert.equal(restoredDraft.insuranceTerms, 'separate');
+    assert.equal(restoredDraft.scopeItems, '車輛修復費用');
     assert.equal(contents.files.length, 1);
     assert.equal(contents.files[0].content, sample.toString('base64'));
     const other = await fresh();
@@ -190,6 +212,8 @@ test('案件、明細、日期滾輪、附件與備份可在瀏覽器操作', as
       await other.page.getByRole('button', { name: '確認刪除' }).click();
       assert.equal(await other.page.locator('#net-amount').textContent(), '0');
       await other.page.getByRole('button', { name: '佐證與和解' }).click();
+      await other.page.getByRole('heading', { name: '我方（和解書乙方）' }).waitFor();
+      assert.equal(await other.page.locator('#party-a [name="aPoliceRef"]').inputValue(), 'B');
       await other.page.getByRole('button', { name: '刪除', exact: true }).click();
       await other.page.getByRole('button', { name: '確認刪除' }).click();
       await other.page.getByText('尚未上傳附件。').waitFor();
@@ -240,6 +264,13 @@ test('報表兩種方向與車損部分和解書可輸出為 PDF，明細可跨�
   try {
     const path = (file) => join(process.cwd(), 'test-results', file);
     await seedCase(page, testCase());
+    await page.getByRole('button', { name: '佐證與和解' }).click();
+    await page.getByLabel('和解書中的我方稱謂').selectOption('b');
+    await page.locator('#party-a [name="aPoliceRef"]').fill('B');
+    await page.locator('#party-b [name="bPoliceRef"]').fill('A');
+    await page.getByLabel('納入和解的項目').fill('本次事故車輛修復費用');
+    await page.getByLabel('強制險給付約定').selectOption('separate');
+    await page.getByRole('button', { name: '案件試算' }).click();
     await page.getByRole('button', { name: 'A4 報表' }).click();
     for (const type of ['calculation', 'settlement']) {
       await page.locator('#report-type').selectOption(type);
@@ -253,6 +284,9 @@ test('報表兩種方向與車損部分和解書可輸出為 PDF，明細可跨�
         const [width, height] = box.slice(1).map(Number);
         const expected = orientation === 'portrait' ? [595, 842] : [842, 595];
         assert.ok(Math.abs(width - expected[0]) < 2 && Math.abs(height - expected[1]) < 2);
+        if (type === 'settlement') {
+          assert.equal(pdf.toString('latin1').match(/\/Type \/Page\b/g)?.length, 2);
+        }
       }
     }
     const claim = testCase();

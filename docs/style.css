@@ -169,6 +169,7 @@ input[aria-invalid="true"] { border-color: var(--danger); }
 .attachment-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: 8px; padding: 9px 0; border-bottom: 1px solid var(--stroke); overflow-wrap: anywhere; }
 fieldset { min-width: 0; border: 1px solid var(--stroke); border-radius: 7px; margin: 14px 0 0; padding: 12px 15px 15px; }
 legend { padding: 0 6px; font-weight: 750; }
+.party-settings > label { max-width: 23rem; }
 .party-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .party-fields { display: grid; align-content: start; gap: 9px; }
 .party-fields h3 { font-size: 1rem; }
@@ -269,5 +270,20 @@ body:has(dialog[open]) { overflow: hidden; }
   .paper thead { display: table-header-group; }
   .paper th, .paper td { padding: 0.9mm 1.3mm; }
   .paper[data-orientation="landscape"] .report-meta { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .paper[data-orientation="landscape"]:has(.paper-terms) .paper-header { padding-bottom: 5px; margin-bottom: 5px; }
+  .paper[data-orientation="landscape"]:has(.paper-terms) > h3,
+  .paper[data-orientation="landscape"] .paper-terms h3 { margin-top: 6px; }
+  .paper[data-orientation="landscape"] .paper-terms p { margin-bottom: 2px; }
+  .paper[data-orientation="landscape"] .party-table :is(th, td) { padding-block: .65mm; }
+  .paper[data-orientation="landscape"] .accident-details {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    column-gap: 10px;
+  }
+  .paper[data-orientation="landscape"] .signature-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.35fr);
+    margin-top: 7px;
+  }
+  .paper[data-orientation="landscape"] .signature-grid .signature-other { grid-column: auto; }
   .paper .report-annex { break-before: page; }
 }

@@ -68,6 +68,24 @@ test('older backups convert wage entries without retaining salary fields', () =>
   assert.doesNotMatch(JSON.stringify(converted), /salary|divisor|wageLoss|45000/);
 });
 
+test('existing backups retain party and payment information when role fields are absent', () => {
+  const claim = testCase();
+  claim.settlement.aName = '原我方';
+  claim.settlement.bName = '原對方';
+  claim.settlement.direction = 'b-to-a';
+  for (const key of ['ownRole', 'aPoliceRef', 'bPoliceRef', 'aAgent', 'bAgent', 'handlingRef', 'scopeItems', 'paymentDetails', 'insuranceTerms']) {
+    delete claim.settlement[key];
+  }
+  const [restored] = parseBackup({ version: BACKUP_VERSION, cases: [claim] });
+  const report = renderReport(restored, 'settlement');
+  assert.equal(restored.settlement.ownRole, 'a');
+  assert.equal(restored.settlement.scopeItems, '');
+  assert.equal(restored.settlement.insuranceTerms, '');
+  assert.match(report, /<td>原我方<\/td><td>原對方<\/td>/);
+  assert.match(report, /乙方給付甲方/);
+  assert.doesNotMatch(report, /警方資料當事人代號/);
+});
+
 test('backup validation rejects invalid dates, inactive money fields and duplicate IDs', () => {
   const claim = testCase();
   const backup = (...cases) => parseBackup({ version: BACKUP_VERSION, cases });
