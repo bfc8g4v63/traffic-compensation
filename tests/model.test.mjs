@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { BACKUP_VERSION, blankItem, calculate, formatMoney, itemAmount, parseBackup } from '../docs/model.js';
+import { renderReport } from '../docs/report.js';
+import { testCase } from './fixture.mjs';
+
+test('calculates a lump sum and a daily income loss without monthly salary', () => {
+  const claim = testCase();
+  assert.equal(formatMoney(calculate(claim).net), '19,300');
+  assert.equal(itemAmount(claim.items[3], claim), 1200);
+  assert.equal(itemAmount(claim.items[4], claim), 2625);
+  claim.liability = 90;
+  const result = calculate(claim);
+  assert.equal(formatMoney(result.net), '16,890');
+  assert.equal(formatMoney(result.propertyNet), '10,320');
+  assert.equal(formatMoney(result.injuryReceivable), '6,570');
+});
+
+test('insurance deductions are limited to the injury award and property can be net payable', () => {
+  const claim = testCase();
+  claim.insurance = 50000;
+  claim.liability = 10;
+  const result = calculate(claim);
+  assert.equal(result.insuranceApplied, result.injuryBeforeInsurance);
+  assert.equal(result.injuryReceivable, 0);
+  assert.equal(formatMoney(result.net), '-3,120');
+  assert.equal(formatMoney(-0.01), '0');
+  assert.equal(formatMoney(0.5), '1');
+});
+
+test('settlement annex follows the selected scope and user input is escaped', () => {
+  const claim = testCase();
+  claim.settlement.aName = '<img src=x onerror=alert(1)>';
+  const property = renderReport(claim, 'settlement');
+  assert.match(property, /財物損害部分和解書/);
+  assert.match(property, /保留雙方就本次事故所生人身傷害/);
+  assert.match(property, /車輛維修/);
+  assert.match(property, /&lt;img/);
+  assert.doesNotMatch(property, /醫療支出|工作收入損失合計|<img/);
+  claim.settlement.scope = 'injury';
+  const injury = renderReport(claim, 'settlement');
+  assert.match(injury, /醫療支出/);
+  assert.doesNotMatch(injury, /車輛維修/);
+});
+
+test('PDF reports group income losses and omit private details by default', () => {
+  const claim = testCase();
+  claim.notes = '私用案件備註';
+  const files = [{ name: '私人附件名稱.pdf' }];
+  const standard = renderReport(claim, 'calculation', { files, includeExtras: false });
+  assert.match(standard, /工作收入損失合計[\s\S]*4,100/);
+  assert.doesNotMatch(standard, /私用|私人附件|750|2,625|1,475|3\.5/);
+  const withExtras = renderReport(claim, 'calculation', { files, includeExtras: true });
+  assert.match(withExtras, /私用案件備註[\s\S]*私人附件名稱/);
+  assert.doesNotMatch(withExtras, /私用收入佐證|750|2,625|1,475|3\.5/);
+  claim.settlement.scope = 'injury';
+  const settlement = renderReport(claim, 'settlement');
+  assert.match(settlement, /工作收入損失合計[\s\S]*4,100/);
+  assert.doesNotMatch(settlement, /私用|750|2,625|1,475|3\.5/);
+});
+
+test('older backups convert wage entries without retaining salary fields', () => {
+  const claim = { ...testCase(), salary: 45000, divisor: 30 };
+  claim.items = [{ ...blankItem(), name: '舊版工作損失', method: 'wages', days: 3, wageLoss: 80 }];
+  const [converted] = parseBackup({ version: 1, cases: [claim] });
+  assert.equal(converted.items[0].method, 'income');
+  assert.equal(converted.items[0].amount, 3600);
+  assert.doesNotMatch(JSON.stringify(converted), /salary|divisor|wageLoss|45000/);
+});
+
+test('backup validation rejects invalid dates, inactive money fields and duplicate IDs', () => {
+  const claim = testCase();
+  const backup = (...cases) => parseBackup({ version: BACKUP_VERSION, cases });
+  assert.equal(backup(claim)[0].name, claim.name);
+  assert.throws(() => backup(claim, claim));
+  assert.throws(() => backup({ ...claim, date: '2026-02-30' }));
+  assert.throws(() => backup({ ...claim, items: [blankItem()] }));
+  claim.settlement.direction = 'none';
+  claim.settlement.amount = 100;
+  assert.throws(() => backup(claim));
+});

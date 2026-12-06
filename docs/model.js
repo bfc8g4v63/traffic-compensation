@@ -1,0 +1,156 @@
+export const STORAGE_KEY = 'traffic-claim.public.tw.v2';
+export const BACKUP_VERSION = 2;
+export const GROUPS = {
+  own: '我方財物損害',
+  other: '對方財物損害',
+  injury: '我方人身損害',
+};
+export const METHODS = {
+  fixed: '固定金額',
+  followup: '後續醫療費用',
+  income: '工作收入損失（直接填總額）',
+  dayLoss: '工作收入損失（按日估算）',
+};
+export const isIncomeLoss = (item) => item.method === 'income' || item.method === 'dayLoss';
+
+const decimals = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 });
+const whole = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 0 });
+export const formatDetail = (value) => decimals.format(value || 0);
+export const roundDollar = (value) => Math.round(Number(Math.abs(value).toFixed(8))) * Math.sign(value) || 0;
+export const formatMoney = (value) => whole.format(roundDollar(value));
+export const formatDate = (date) => date ? date.replaceAll('-', '/') : '未填寫';
+export const blankItem = () => ({ id: crypto.randomUUID(), name: '', group: 'injury', method: 'fixed', amount: 0, cost: 0, visits: 1, days: 0, dayAmount: 0, evidence: '' });
+export const PARTY_FIELDS = { Name: '姓名或名稱', Id: '身分證字號或統編', Phone: '連絡電話', Address: '地址', Plate: '車牌號碼' };
+export const SCOPES = {
+  property: {
+    title: '交通事故財物損害部分和解書',
+    covered: '甲乙雙方僅就本次事故中明列之車輛及其他財物損害達成和解。',
+    reserved: '本和解保留雙方就本次事故所生人身傷害及其衍生損害之權利，包含既有症狀加重、後續醫療、復健、交通費、薪資損失、勞動能力減損、後遺症及精神慰撫金等，得依法另行主張。',
+  },
+  injury: {
+    title: '交通事故人身損害部分和解書',
+    covered: '甲乙雙方僅就本次事故中明列之人身損害達成和解。',
+    reserved: '本和解保留雙方就本次事故所生財物損害依法另行主張之權利。其餘保留項目依本書所載約定。',
+  },
+  civil: {
+    title: '交通事故民事和解書',
+    covered: '甲乙雙方就本次事故中明列之財物損害與人身損害達成民事和解。',
+    reserved: '本和解之效力以本書明列的民事賠償項目及範圍為限。其餘保留項目依本書所載約定。',
+  },
+};
+export const DIRECTIONS = { 'b-to-a': '乙方給付甲方', 'a-to-b': '甲方給付乙方', none: '雙方無須另行給付' };
+
+export function blankSettlement() {
+  const parties = {};
+  for (const prefix of ['a', 'b']) for (const field of Object.keys(PARTY_FIELDS)) parties[prefix + field] = '';
+  return { ...parties, scope: 'property', accidentTime: '', accidentPlace: '', facts: '', direction: '', amount: '', method: '', paymentDate: '', terms: '', signDate: '', signPlace: '', witness: '', attachSchedule: true };
+}
+
+export function makeCase(name = '新案件', date = '', notes = '') {
+  return { id: crypto.randomUUID(), name, date, notes, liability: 100, months: 0, elapsed: 0, insurance: 0, items: [], settlement: blankSettlement(), updatedAt: new Date().toISOString() };
+}
+
+export function itemAmount(item, claim) {
+  switch (item.method) {
+    case 'followup': return item.cost * item.visits * Math.max(0, claim.months - claim.elapsed);
+    case 'dayLoss': return item.dayAmount * item.days;
+    default: return item.amount;
+  }
+}
+
+export function itemBasis(item, claim) {
+  switch (item.method) {
+    case 'followup': return `每次 ${formatDetail(item.cost)} 元 × 每月 ${item.visits} 次 × ${Math.max(0, claim.months - claim.elapsed)} 個月`;
+    case 'dayLoss': return `每日實際損失 ${formatDetail(item.dayAmount)} 元 × ${formatDetail(item.days)} 天`;
+    case 'income': return '依填報的工作收入損失總額';
+    default: return '固定金額';
+  }
+}
+
+export function calculate(claim) {
+  const groups = { own: 0, other: 0, injury: 0 };
+  for (const item of claim.items) groups[item.group] += itemAmount(item, claim);
+  const liability = claim.liability / 100;
+  const ownLiability = 100 - claim.liability;
+  const ownPropertyReceivable = groups.own * liability;
+  const otherPropertyPayable = groups.other * ownLiability / 100;
+  const injuryBeforeInsurance = groups.injury * liability;
+  const insuranceApplied = Math.min(claim.insurance, injuryBeforeInsurance);
+  const injuryReceivable = injuryBeforeInsurance - insuranceApplied;
+  const propertyNet = ownPropertyReceivable - otherPropertyPayable;
+  return {
+    groups, ownLiability, ownPropertyReceivable, otherPropertyPayable, propertyNet,
+    injuryBeforeInsurance, insuranceApplied, injuryReceivable,
+    original: groups.own + groups.injury,
+    net: propertyNet + injuryReceivable,
+  };
+}
+
+const validText = (value, max) => typeof value === 'string' && value.length <= max;
+const validNumber = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;
+const validInteger = (value, min, max) => Number.isInteger(value) && validNumber(value, min, max);
+const validId = (id) => typeof id === 'string' && /^[\w-]{1,80}$/.test(id);
+const validAmount = (value) => validNumber(value, 0, 999999999);
+const distinctIds = (entries) => new Set(entries.map(({ id }) => id)).size === entries.length;
+
+function validItem(item) {
+  return item && validId(item.id) && validText(item.name, 100) && item.name.trim() &&
+    Object.hasOwn(GROUPS, item.group) && Object.hasOwn(METHODS, item.method) &&
+    (item.group === 'injury' || item.method === 'fixed') && validNumber(item.amount, 0, 999999999999) &&
+    validAmount(item.cost) && validInteger(item.visits, 0, 1000) && validNumber(item.days, 0, 366) &&
+    validAmount(item.dayAmount) && validText(item.evidence, 500);
+}
+
+function validDate(date) {
+  if (date === '') return true;
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date.startsWith('0000')) return false;
+  const parsed = new Date(date);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().startsWith(date);
+}
+
+function validSettlement(draft) {
+  if (!draft || !Object.hasOwn(SCOPES, draft.scope)) return false;
+  const textFields = Object.keys(blankSettlement()).filter((key) => !['amount', 'attachSchedule'].includes(key));
+  return textFields.every((key) => validText(draft[key], key === 'terms' ? 1200 : key === 'facts' ? 1000 : 200)) &&
+    (draft.accidentTime === '' || /^([01]\d|2[0-3]):[0-5]\d$/.test(draft.accidentTime)) &&
+    (draft.direction === '' || Object.hasOwn(DIRECTIONS, draft.direction)) &&
+    (draft.amount === '' || validInteger(draft.amount, 0, 999999999999)) &&
+    (draft.direction !== 'none' || draft.amount === '' || draft.amount === 0) &&
+    validDate(draft.paymentDate) && validDate(draft.signDate) && typeof draft.attachSchedule === 'boolean';
+}
+
+export function parseBackup(data) {
+  if (!data || ![1, BACKUP_VERSION].includes(data.version) || !Array.isArray(data.cases)) throw new Error('檔案不是有效的案件備份。');
+  const validCase = (claim) => claim && validId(claim.id) && validText(claim.name, 100) && claim.name.trim() &&
+    validDate(claim.date) && validText(claim.notes, 2000) &&
+    validInteger(claim.liability, 0, 100) && validInteger(claim.months, 0, 120) &&
+    validInteger(claim.elapsed, 0, claim.months) && validAmount(claim.insurance) &&
+    typeof claim.updatedAt === 'string' && Number.isFinite(Date.parse(claim.updatedAt)) &&
+    Array.isArray(claim.items) && claim.items.every(validItem) && distinctIds(claim.items) &&
+    validSettlement(claim.settlement);
+
+  const claims = data.cases.map((claim) => normalizeCase(claim, data.version));
+  if (!claims.every(validCase) || !distinctIds(claims)) throw new Error('備份內有無效或重複的案件資料。');
+  return claims;
+}
+
+function normalizeCase(claim, version) {
+  if (!claim || !Array.isArray(claim.items)) return null;
+  const { id, name, date, notes, liability, months, elapsed, insurance, updatedAt } = claim;
+  const items = claim.items.map((item) => {
+    if (!item) return null;
+    const { id, name, group, cost, visits, days, evidence } = item;
+    if (version === 1 && item.method === 'wages') {
+      if (!validAmount(claim.salary) || !validInteger(claim.divisor, 1, 366) ||
+          !validNumber(days, 0, 366) || !validInteger(item.wageLoss, 0, 100)) return null;
+      const amount = Math.round(claim.salary / claim.divisor * days * item.wageLoss) / 100;
+      return { id, name, group, method: 'income', amount, cost, visits, days: 0, dayAmount: 0, evidence };
+    }
+    const dayAmount = version === 1 ? 0 : item.dayAmount;
+    return { id, name, group, method: item.method, amount: item.amount, cost, visits, days, dayAmount, evidence };
+  });
+  const defaults = blankSettlement();
+  const settlement = claim.settlement === undefined && version === 1 ? defaults
+    : Object.fromEntries(Object.keys(defaults).map((key) => [key, claim.settlement?.[key]]));
+  return { id, name, date, notes, liability, months, elapsed, insurance, items, settlement, updatedAt };
+}

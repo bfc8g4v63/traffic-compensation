@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="車禍損害賠償試算、佐證管理與交通事故和解書。">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="theme-color" content="#172e3e">
+  <title>車禍損害賠償試算</title>
+  <link rel="stylesheet" href="./style.css">
+  <style id="page-size"></style>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#workspace">跳至主要內容</a>
+  <div class="shell">
+    <aside class="rail">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>交通事故<br>賠償試算</span></div>
+      <nav aria-label="主要功能">
+        <button type="button" class="nav-button" data-view="calculator" aria-current="page">案件試算</button>
+        <button type="button" class="nav-button" data-view="documents">佐證與和解</button>
+        <button type="button" class="nav-button" data-view="cases">案件管理</button>
+      </nav>
+      <p class="rail-note">案件與附件只儲存在此瀏覽器。</p>
+    </aside>
+    <main id="workspace">
+      <header class="topbar">
+        <div><h1 id="view-title">損害賠償試算</h1><p id="view-subtitle"></p></div>
+        <div class="actions top-actions">
+          <button type="button" class="button" data-action="new-case">新增案件</button>
+          <button type="button" class="button primary" data-action="report" id="top-report">A4 報表</button>
+        </div>
+      </header>
+      <div id="notice" role="status" aria-live="polite" hidden></div>
+      <div id="calculator-view">
+        <div class="overview">
+          <section class="card settings" aria-labelledby="settings-title">
+            <div class="card-heading"><h2 id="settings-title">案件與試算條件</h2><button type="button" class="button compact" data-action="edit-case">編輯案件</button></div>
+            <h3 class="case-name" id="current-case"></h3>
+            <p class="case-date" id="current-date"></p>
+            <form id="settings-form" class="settings-form">
+              <div class="liability-box">
+                <label for="liability">對方肇事責任（%）</label>
+                <input id="liability" name="liability" type="number" min="0" max="100" step="1" required>
+                <input id="liability-range" type="range" min="0" max="100" step="1" aria-label="調整對方肇事責任">
+                <div class="range-labels" aria-hidden="true"><span>0%</span><span>50%</span><span>100%</span></div>
+                <p id="own-liability">我方肇事責任 0%</p>
+              </div>
+              <div class="form-grid">
+                <label>總治療期間（月）<input name="months" type="number" min="0" max="120" step="1" required></label>
+                <label>已納入支出的期間（月）<input name="elapsed" type="number" min="0" max="120" step="1" required></label>
+                <label class="span-all">應抵扣強制險給付（元）<input name="insurance" type="number" min="0" max="999999999" step=".01" required></label>
+              </div>
+            </form>
+          </section>
+          <section class="card results" aria-labelledby="result-title">
+            <div class="result-heading"><h2 id="result-title">試算結果</h2><p id="net-label">預估淨收款</p><p class="net-value"><span>NT$</span><strong id="net-amount">0</strong></p></div>
+            <dl class="result-breakdown" id="result-breakdown"></dl>
+            <p class="result-note">淨額以雙方同意抵銷為前提。試算金額依填列條件計算。</p>
+          </section>
+        </div>
+        <section class="card items" aria-labelledby="items-title">
+          <div class="card-heading"><h2 id="items-title">損害明細</h2><button type="button" class="button primary" data-action="new-item">新增項目</button></div>
+          <div class="toolbar">
+            <label class="search-field"><span class="sr-only">查詢項目</span><input id="item-search" type="search" placeholder="查詢項目名稱或佐證"></label>
+            <label><span class="sr-only">損害類別</span><select id="group-filter"><option value="">全部類別</option></select></label>
+            <p id="item-count" class="count"></p>
+          </div>
+          <div id="item-table"></div>
+        </section>
+        <details class="calculation-notes">
+          <summary>計算方式與法規</summary>
+          <p>後續醫療費用為每次費用 × 每月次數 × 尚未納入支出的月份。工作收入損失可直接填入實際損失總額，也可用每日實際損失 × 日數估算。報表僅列工作收入損失合計。</p>
+          <p>雙方財物損害各依應負比例計算後相互抵銷。我方人身損害先按對方肇責計算，再扣除填報的強制險給付，最低為零。明細最多顯示至小數第二位，合計以未取整金額計算後四捨五入至元。</p>
+          <p><a href="https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=B0000001&amp;flno=217" target="_blank" rel="noopener noreferrer">民法第 217 條</a> · <a href="https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=G0390060&amp;flno=32" target="_blank" rel="noopener noreferrer">強制汽車責任保險法第 32 條</a></p>
+        </details>
+      </div>
+      <div id="documents-view" hidden>
+        <section class="card attachments">
+          <div class="card-heading"><h2>佐證附件</h2><button type="button" class="button" data-action="upload">上傳文件或圖片</button></div>
+          <input type="file" id="attachment-file" accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.jpg,.jpeg,.png,.webp,.gif,.heic,.heif" multiple hidden>
+          <p class="help">附件只儲存在此瀏覽器。支援 PDF、Word、Excel、文字與常見圖片格式，每個檔案上限 15 MB。</p>
+          <div id="attachments-list"></div>
+        </section>
+        <section class="card settlement">
+          <div class="card-heading"><h2>和解書資料</h2><button type="button" class="button primary" data-action="settlement-report">預覽和解書</button></div>
+          <form id="settlement-form">
+            <fieldset>
+              <legend>事故資料</legend>
+              <div class="form-grid">
+                <label>事故時間<input name="accidentTime" type="time"></label>
+                <label>事故地點<input name="accidentPlace" maxlength="200"></label>
+                <label class="span-all">事實及經過<textarea name="facts" rows="3" maxlength="1000"></textarea></label>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>當事人</legend>
+              <div class="party-grid">
+                <div id="party-a" class="party-fields"><h3>甲方（我方）</h3></div>
+                <div id="party-b" class="party-fields"><h3>乙方（對方）</h3></div>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>範圍及履行約定</legend>
+              <div class="form-grid">
+                <label class="span-all">和解範圍<select name="scope"><option value="property">財物損害部分和解，保留人身傷害</option><option value="injury">人身傷害部分和解，保留財物損害</option><option value="civil">財物及人身損害民事和解</option></select></label>
+                <p class="help span-all" id="scope-note"></p>
+                <label>付款方向<select name="direction"><option value="">留白待填</option><option value="b-to-a">乙方給付甲方</option><option value="a-to-b">甲方給付乙方</option><option value="none">雙方無須另行給付</option></select></label>
+                <label>約定和解金額（元）<input name="amount" type="number" min="0" max="999999999999" step="1" placeholder="留白待填"></label>
+                <label>給付方式<select name="method"><option value="">留白待填</option><option>匯款</option><option>現金</option><option>支票</option><option>分期給付（另列約定）</option></select></label>
+                <label>給付期限<input name="paymentDate" type="date" min="0001-01-01" max="9999-12-31"></label>
+                <label class="span-all">和解項目及補充約定<textarea name="terms" rows="3" maxlength="1200" placeholder="可記載納入和解的維修項目、分期付款或其他雙方約定。"></textarea></label>
+                <label>簽署日期<input name="signDate" type="date" min="0001-01-01" max="9999-12-31"></label>
+                <label>簽署地點<input name="signPlace" maxlength="200"></label>
+                <label>見證人姓名<input name="witness" maxlength="100"></label>
+                <label class="checkbox-field"><input name="attachSchedule" type="checkbox">附列本次和解範圍的試算明細</label>
+              </div>
+            </fieldset>
+          </form>
+          <p class="help">和解金額依雙方約定另填。簽署前請核對和解範圍、保留權利及付款條件。<a href="https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=B0000001&amp;flno=737" target="_blank" rel="noopener noreferrer">民法第 737 條</a></p>
+        </section>
+      </div>
+      <div id="cases-view" hidden>
+        <section class="card case-list">
+          <div class="card-heading"><h2>案件清單</h2><div class="actions"><button type="button" class="button" data-action="import">匯入備份</button><button type="button" class="button" data-action="export">匯出備份</button></div></div>
+          <input type="file" id="backup-file" accept=".json,application/json" hidden>
+          <div class="toolbar">
+            <label class="search-field"><span class="sr-only">查詢案件</span><input id="case-search" type="search" placeholder="查詢案件名稱、日期或項目"></label>
+            <p id="case-count" class="count"></p>
+          </div>
+          <div id="case-table"></div>
+        </section>
+      </div>
+      <section class="card empty-screen" id="no-case" hidden>
+        <h2>尚未建立案件</h2>
+        <button type="button" class="button primary" data-action="new-case">新增案件</button>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="case-dialog" aria-labelledby="case-dialog-title">
+    <form id="case-form">
+      <div class="dialog-heading"><h2 id="case-dialog-title"></h2></div>
+      <div class="dialog-body form-grid">
+        <label class="span-all">案件名稱<input name="name" maxlength="100" required autofocus></label>
+        <label class="span-all">事故日期<input name="date" type="date" min="0001-01-01" max="9999-12-31"></label>
+        <label class="span-all">案件備註<textarea name="notes" rows="4" maxlength="2000"></textarea></label>
+      </div>
+      <div class="dialog-actions"><button type="button" class="button" data-action="close">取消</button><button class="button primary">儲存案件</button></div>
+    </form>
+  </dialog>
+  <dialog id="item-dialog" aria-labelledby="item-dialog-title">
+    <form id="item-form">
+      <div class="dialog-heading"><h2 id="item-dialog-title"></h2></div>
+      <div class="dialog-body form-grid">
+        <label class="span-all">項目名稱<input name="name" list="item-suggestions" maxlength="100" required autofocus></label>
+        <datalist id="item-suggestions">
+          <option value="車輛維修費用"></option><option value="其他財物損害"></option>
+          <option value="拖吊費用"></option><option value="已支出醫療費用"></option>
+          <option value="後續醫療費用"></option><option value="就醫交通費用"></option>
+          <option value="看護費用"></option><option value="工作收入損失"></option><option value="精神慰撫金"></option>
+        </datalist>
+        <label>損害類別<select name="group"></select></label>
+        <label>計算方式<select name="method"></select></label>
+        <label data-method="fixed income" class="span-all"><span id="item-amount-label">金額（元）</span><input type="number" name="amount" min="0" max="999999999999" step=".01" required></label>
+        <label data-method="followup">每次回診費用（元）<input type="number" name="cost" min="0" max="999999999" step=".01" required></label>
+        <label data-method="followup">每月回診次數<input type="number" name="visits" min="0" max="1000" step="1" required></label>
+        <label data-method="dayLoss">每日實際損失（元）<input type="number" name="dayAmount" min="0" max="999999999" step=".01" required></label>
+        <label data-method="dayLoss">損失日數<input type="number" name="days" min="0" max="366" step=".5" required></label>
+        <p class="help span-all" id="income-note" hidden>請填扣薪或停工造成的實際收入差額。報表僅列工作收入損失合計。</p>
+        <label class="span-all">佐證或備註<textarea name="evidence" maxlength="500" rows="3"></textarea></label>
+      </div>
+      <div class="dialog-actions"><button type="button" class="button" data-action="close">取消</button><button class="button primary">儲存項目</button></div>
+    </form>
+  </dialog>
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <form id="confirm-form">
+      <div class="dialog-heading"><h2 id="confirm-title"></h2></div>
+      <div class="dialog-body"><p id="confirm-message"></p></div>
+      <div class="dialog-actions"><button type="button" class="button" data-action="close" autofocus>取消</button><button class="button danger">確認刪除</button></div>
+    </form>
+  </dialog>
+  <dialog id="attachment-dialog" aria-labelledby="attachment-title">
+    <div class="dialog-heading"><h2 id="attachment-title"></h2></div>
+    <div class="dialog-body image-preview"><img id="attachment-preview" alt=""></div>
+    <div class="dialog-actions"><button type="button" class="button" data-action="close">關閉</button></div>
+  </dialog>
+  <dialog id="report-dialog" aria-labelledby="report-title">
+    <div class="dialog-heading"><h2 id="report-title">A4 報表預覽</h2></div>
+    <div class="report-options">
+      <label>文件<select id="report-type"><option value="calculation">損害賠償試算表</option><option value="settlement">交通事故和解書</option></select></label>
+      <label>紙張方向<select id="report-orientation"><option value="portrait">A4 直式</option><option value="landscape">A4 橫式</option></select></label>
+      <label class="checkbox-field" id="report-extra-field"><input id="report-extra" type="checkbox">列入案件備註及附件清單</label>
+    </div>
+    <div id="report-preview" class="report-viewport" tabindex="0" aria-label="報表內容"></div>
+    <div class="dialog-actions"><button type="button" class="button" data-action="close">關閉</button><button type="button" class="button primary" data-action="print">列印或另存 PDF</button></div>
+  </dialog>
+  <article id="print-report" class="paper" aria-label="A4 報表"></article>
+  <noscript>啟用 JavaScript 後即可使用試算及報表功能。</noscript>
+</body>
+</html>

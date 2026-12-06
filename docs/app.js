@@ -1,0 +1,589 @@
+import { allowedFile, canPreview, listFiles, packFile, removeFiles, restoreFiles, saveFiles } from './attachments.js';
+import { BACKUP_VERSION, blankItem, calculate, formatDate, formatDetail, formatMoney, GROUPS, isIncomeLoss, itemAmount, itemBasis, makeCase, METHODS, parseBackup, PARTY_FIELDS, SCOPES, STORAGE_KEY } from './model.js';
+import { breakdown, directionLabel, escapeHtml as h, renderReport } from './report.js';
+
+const $ = (id) => document.getElementById(id);
+const settings = $('settings-form');
+const caseForm = $('case-form');
+const itemForm = $('item-form');
+const draftForm = $('settlement-form');
+const range = $('liability-range');
+const headings = { calculator: '損害賠償試算', documents: '佐證與和解', cases: '案件管理' };
+let cases = [];
+let activeId;
+let view = 'calculator';
+let storageReadFailed = false;
+let caseEditId;
+let itemEditId;
+let pendingDelete;
+let previewUrl;
+let currentFiles = [];
+let activeReport = 0;
+const current = () => cases.find((claim) => claim.id === activeId);
+const options = (values) => Object.entries(values).map(([id, label]) => `<option value="${id}">${label}</option>`).join('');
+const action = (id, label, key = '', extra = '') => `<button type="button" class="button compact ${extra}" data-action="${id}" data-id="${h(key)}">${label}</button>`;
+const normalize = (text) => String(text).normalize('NFKC').toLocaleLowerCase('zh-TW').trim();
+
+function notice(message, error = false) {
+  const display = $('notice');
+  display.hidden = !message;
+  display.textContent = message;
+  display.toggleAttribute('data-error', error);
+}
+
+function storeCases(next = cases) {
+  if (storageReadFailed) {
+    notice('原有的瀏覽器資料無法讀取。匯出目前案件備份後，再處理原儲存資料。', true);
+    return false;
+  }
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: BACKUP_VERSION, activeId, cases: next }));
+    return true;
+  } catch {
+    notice('瀏覽器儲存失敗。請匯出目前案件備份。', true);
+    return false;
+  }
+}
+
+function loadCases(raw) {
+  if (raw === null) {
+    cases = [makeCase('未命名案件')];
+    activeId = cases[0].id;
+    return false;
+  }
+  const data = JSON.parse(raw);
+  cases = parseBackup(data);
+  activeId = cases.some((claim) => claim.id === data.activeId) ? data.activeId : cases[0]?.id;
+  return true;
+}
+
+try {
+  if (!loadCases(localStorage.getItem(STORAGE_KEY))) storeCases();
+} catch {
+  storageReadFailed = true;
+  notice('無法讀取此瀏覽器的案件資料。', true);
+}
+
+function touch(claim) {
+  claim.updatedAt = new Date().toISOString();
+  storeCases();
+}
+
+function refreshSummary() {
+  const claim = current();
+  const result = calculate(claim);
+  $('own-liability').textContent = `我方肇事責任 ${result.ownLiability}%`;
+  range.style.setProperty('--range-fill', `${claim.liability}%`);
+  $('net-label').textContent = directionLabel(result.net);
+  $('net-amount').textContent = formatMoney(Math.abs(result.net));
+  $('result-breakdown').innerHTML = breakdown(result).map(([label, value, emphasis]) =>
+    `<div${emphasis ? ' class="emphasis"' : ''}><dt>${label}</dt><dd>${formatMoney(value)}</dd></div>`).join('');
+}
+
+function refreshItems() {
+  const claim = current();
+  const query = normalize($('item-search').value);
+  const group = $('group-filter').value;
+  const found = claim.items.filter((item) =>
+    (!group || item.group === group) && normalize(`${item.name} ${item.evidence} ${GROUPS[item.group]}`).includes(query));
+  $('item-count').textContent = `${found.length} 筆`;
+  $('item-table').innerHTML = !found.length
+    ? `<p class="empty">${claim.items.length ? '查無符合的項目。' : '尚未新增損害項目。'}</p>`
+    : `<table class="records item-records" aria-label="損害明細"><colgroup><col><col><col><col></colgroup>
+      <thead><tr><th scope="col">項目及類別</th><th scope="col">計算依據與佐證</th><th scope="col" class="amount-cell">金額（元）</th><th scope="col" class="action-cell">操作</th></tr></thead>
+      <tbody>${found.map((item) => `<tr>
+      <td><span class="record-name">${h(item.name)}</span><span class="record-meta">${GROUPS[item.group]}</span></td>
+      <td class="secondary-cell">${itemBasis(item, claim)}${item.evidence ? `<span class="record-meta">${h(item.evidence)}</span>` : ''}</td>
+      <td class="amount-cell">${formatDetail(itemAmount(item, claim))}</td>
+      <td class="action-cell"><div class="actions">${action('edit-item', '編輯', item.id)}${action('delete-item', '刪除', item.id, 'text-danger')}</div></td></tr>`).join('')}</tbody></table>`;
+}
+
+function refreshCases() {
+  const query = normalize($('case-search').value);
+  const found = cases.filter((claim) => normalize([
+    claim.name, claim.date, formatDate(claim.date), claim.notes,
+    ...claim.items.flatMap((item) => [item.name, item.evidence]),
+  ].join(' ')).includes(query)).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  $('case-count').textContent = `${found.length} 筆`;
+  $('case-table').innerHTML = !found.length
+    ? `<p class="empty">${cases.length ? '查無符合的案件。' : '尚未建立案件。'}</p>`
+    : `<table class="records case-records" aria-label="案件清單"><colgroup><col><col><col><col></colgroup>
+      <thead><tr><th scope="col">案件名稱</th><th scope="col">事故日期</th><th scope="col" class="amount-cell">預估淨額（元）</th><th scope="col" class="action-cell">操作</th></tr></thead>
+      <tbody>${found.map((claim) => {
+        const { net } = calculate(claim);
+        return `<tr><td><span class="record-name">${h(claim.name)}</span>${claim.notes ? `<span class="record-meta">${h(claim.notes)}</span>` : ''}</td>
+          <td class="secondary-cell">${formatDate(claim.date)}</td>
+          <td class="amount-cell"><span class="record-meta">${directionLabel(net)}</span>${formatMoney(Math.abs(net))}</td>
+          <td class="action-cell"><div class="actions">${action('open-case', '開啟', claim.id)}${action('delete-case', '刪除', claim.id, 'text-danger')}</div></td></tr>`;
+      }).join('')}</tbody></table>`;
+  document.querySelector('[data-action="export"]').disabled = !cases.length;
+}
+
+async function refreshFiles() {
+  const id = activeId;
+  const list = $('attachments-list');
+  list.textContent = '讀取附件中。';
+  try {
+    const files = await listFiles(id);
+    if (id !== activeId || view !== 'documents') return;
+    currentFiles = files;
+    list.innerHTML = files.length ? files.map((file) => `<div class="attachment-row">
+      <div><span class="record-name">${h(file.name)}</span><span class="record-meta">${formatDetail(file.blob.size / 1024)} KB</span></div>
+      <div class="actions">${canPreview(file.name) ? action('preview-file', '預覽', file.id) : ''}${action('download-file', '下載', file.id)}${action('delete-file', '刪除', file.id, 'text-danger')}</div></div>`).join('')
+      : '<p class="empty">尚未上傳附件。</p>';
+  } catch {
+    if (id === activeId) list.textContent = '無法讀取此瀏覽器的附件。';
+  }
+}
+
+function fillForm(form, values) {
+  for (const control of form.elements) {
+    if (!control.name || !Object.hasOwn(values, control.name)) continue;
+    if (control.type === 'checkbox') control.checked = values[control.name];
+    else control.value = values[control.name];
+    control.removeAttribute('aria-invalid');
+  }
+}
+
+function refreshDraft() {
+  const draft = current().settlement;
+  const noPayment = draft.direction === 'none';
+  const control = draftForm.elements;
+  control.amount.disabled = noPayment;
+  control.method.disabled = noPayment;
+  control.paymentDate.disabled = noPayment;
+  $('scope-note').textContent = SCOPES[draft.scope].reserved;
+}
+
+function renderView() {
+  const claim = current();
+  for (const name of Object.keys(headings)) {
+    $(`${name}-view`).hidden = name !== view || (!claim && name !== 'cases');
+    const nav = document.querySelector(`[data-view="${name}"]`);
+    if (name === view) nav.setAttribute('aria-current', 'page');
+    else nav.removeAttribute('aria-current');
+  }
+  $('view-title').textContent = headings[view];
+  $('no-case').hidden = Boolean(claim) || view === 'cases';
+  $('top-report').hidden = !claim || view === 'cases';
+  $('view-subtitle').textContent = view === 'calculator' ? '金額單位為新臺幣。'
+    : view === 'documents' ? (claim?.name ?? '') : '備份檔包含案件資料、計算細節與附件。';
+  if (view === 'cases') refreshCases();
+  if (!claim) return;
+  if (view === 'calculator') {
+    $('current-case').textContent = claim.name;
+    $('current-date').textContent = `事故日期　${formatDate(claim.date)}`;
+    fillForm(settings, claim);
+    settings.elements.elapsed.max = claim.months;
+    range.value = claim.liability;
+    refreshSummary();
+    refreshItems();
+  }
+  if (view === 'documents') {
+    currentFiles = [];
+    fillForm(draftForm, claim.settlement);
+    refreshDraft();
+    void refreshFiles();
+  }
+}
+
+function navigate(page) {
+  if (page !== view) {
+    view = page;
+    notice('');
+    window.scrollTo(0, 0);
+  }
+  renderView();
+}
+
+function openCaseDialog(id) {
+  caseEditId = id;
+  caseForm.reset();
+  if (id) fillForm(caseForm, current());
+  $('case-dialog-title').textContent = id ? '編輯案件' : '新增案件';
+  $('case-dialog').showModal();
+}
+
+caseForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const data = new FormData(caseForm);
+  const name = data.get('name').trim();
+  if (!name) {
+    caseForm.elements.name.setCustomValidity('請填寫案件名稱。');
+    caseForm.reportValidity();
+    return;
+  }
+  const date = data.get('date');
+  const notes = data.get('notes').trim();
+  if (caseEditId) Object.assign(current(), { name, date, notes });
+  else {
+    const claim = makeCase(name, date, notes);
+    cases.push(claim);
+    activeId = claim.id;
+  }
+  $('case-dialog').close();
+  $('item-search').value = '';
+  $('group-filter').value = '';
+  navigate('calculator');
+  touch(current());
+});
+
+function refreshMethod() {
+  const control = itemForm.elements;
+  const fixedOnly = control.group.value !== 'injury';
+  if (fixedOnly) control.method.value = 'fixed';
+  control.method.disabled = fixedOnly;
+  $('income-note').hidden = !isIncomeLoss({ method: control.method.value });
+  $('item-amount-label').textContent = control.method.value === 'income' ? '實際收入損失總額（元）' : '金額（元）';
+  for (const label of itemForm.querySelectorAll('[data-method]')) {
+    label.hidden = !label.dataset.method.split(' ').includes(control.method.value);
+    label.querySelector('input').disabled = label.hidden;
+  }
+}
+
+function openItemDialog(item) {
+  const initial = item ?? blankItem();
+  itemEditId = initial.id;
+  itemForm.reset();
+  fillForm(itemForm, initial);
+  refreshMethod();
+  $('item-dialog-title').textContent = item ? '編輯項目' : '新增項目';
+  $('item-dialog').showModal();
+}
+
+itemForm.addEventListener('change', refreshMethod);
+itemForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const fields = itemForm.elements;
+  const name = fields.name.value.trim();
+  if (!name) {
+    fields.name.setCustomValidity('請填寫項目名稱。');
+    itemForm.reportValidity();
+    return;
+  }
+  const claim = current();
+  const item = {
+    id: itemEditId, name, group: fields.group.value, method: fields.method.value,
+    amount: fields.amount.disabled ? 0 : Number(fields.amount.value),
+    cost: fields.cost.disabled ? 0 : Number(fields.cost.value), visits: fields.visits.disabled ? 1 : Number(fields.visits.value),
+    days: fields.days.disabled ? 0 : Number(fields.days.value), dayAmount: fields.dayAmount.disabled ? 0 : Number(fields.dayAmount.value),
+    evidence: fields.evidence.value.trim(),
+  };
+  const index = claim.items.findIndex((record) => record.id === item.id);
+  if (index < 0) {
+    claim.items.push(item);
+    $('item-search').value = '';
+    $('group-filter').value = '';
+  } else claim.items[index] = item;
+  $('item-dialog').close();
+  touch(claim);
+  refreshSummary();
+  refreshItems();
+});
+
+function handleSetting(input) {
+  if (input.type !== 'number') return;
+  if (!input.validity.valid) {
+    input.setAttribute('aria-invalid', 'true');
+    return;
+  }
+  input.removeAttribute('aria-invalid');
+  const claim = current();
+  claim[input.name] = input.valueAsNumber;
+  if (input.name === 'months') {
+    const elapsed = settings.elements.elapsed;
+    elapsed.max = claim.months;
+    if (claim.elapsed > claim.months) {
+      elapsed.value = claim.elapsed = claim.months;
+      elapsed.removeAttribute('aria-invalid');
+    }
+  }
+  if (input.name === 'liability') range.value = input.value;
+  touch(claim);
+  refreshSummary();
+  refreshItems();
+}
+
+settings.addEventListener('input', ({ target }) => handleSetting(target));
+settings.addEventListener('submit', (event) => event.preventDefault());
+settings.addEventListener('focusout', ({ target }) => {
+  if (target.getAttribute('aria-invalid') === 'true') fillForm(settings, current());
+});
+range.addEventListener('input', () => {
+  settings.elements.liability.value = range.value;
+  handleSetting(settings.elements.liability);
+});
+
+draftForm.addEventListener('submit', (event) => event.preventDefault());
+draftForm.addEventListener('input', ({ target }) => {
+  if (!target.name || !target.validity.valid) {
+    target.setAttribute('aria-invalid', 'true');
+    return;
+  }
+  const claim = current();
+  const draft = claim.settlement;
+  target.removeAttribute('aria-invalid');
+  draft[target.name] = target.type === 'checkbox' ? target.checked
+    : target.type === 'number' && target.value !== '' ? target.valueAsNumber : target.value;
+  if (target.name === 'direction' && draft.direction === 'none') {
+    Object.assign(draft, { amount: 0, method: '', paymentDate: '' });
+    fillForm(draftForm, draft);
+  }
+  refreshDraft();
+  touch(claim);
+});
+draftForm.addEventListener('focusout', ({ target }) => {
+  if (target.getAttribute('aria-invalid') === 'true') fillForm(draftForm, current().settlement);
+});
+
+for (const form of [caseForm, itemForm]) {
+  form.elements.name.addEventListener('input', () => form.elements.name.setCustomValidity(''));
+}
+
+function confirmDelete(title, name, perform) {
+  pendingDelete = perform;
+  $('confirm-title').textContent = title;
+  $('confirm-message').textContent = `確定刪除「${name}」？`;
+  $('confirm-dialog').showModal();
+}
+
+$('confirm-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  $('confirm-dialog').close();
+  try {
+    await pendingDelete();
+  } catch {
+    notice('附件作業失敗，請稍後重試。', true);
+  }
+});
+
+function download(name, content) {
+  const url = URL.createObjectURL(content);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+function previewAttachment(file) {
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = URL.createObjectURL(file.blob);
+  $('attachment-title').textContent = file.name;
+  $('attachment-preview').alt = file.name;
+  $('attachment-preview').src = previewUrl;
+  $('attachment-dialog').showModal();
+}
+
+$('attachment-dialog').addEventListener('close', () => {
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = undefined;
+  $('attachment-preview').removeAttribute('src');
+});
+
+$('attachment-file').addEventListener('change', async ({ target }) => {
+  const claim = current();
+  const incoming = [...target.files];
+  target.value = '';
+  const accepted = incoming.filter((file) => allowedFile(file.name, file.size));
+  try {
+    if (accepted.length) {
+      await saveFiles(accepted.map((blob) => ({ id: crypto.randomUUID(), caseId: claim.id, name: blob.name, blob })));
+      touch(claim);
+    }
+    if (claim.id === activeId) {
+      await refreshFiles();
+      notice(`已加入 ${accepted.length} 個附件。${accepted.length < incoming.length ? '部分檔案格式或大小超出限制。' : ''}`, accepted.length < incoming.length);
+    }
+  } catch {
+    notice('附件儲存失敗。請確認瀏覽器可使用本機儲存空間。', true);
+  }
+});
+
+async function exportBackup() {
+  try {
+    const allFiles = await listFiles();
+    const activeIds = new Set(cases.map(({ id }) => id));
+    const files = await Promise.all(allFiles.filter(({ caseId }) => activeIds.has(caseId)).map(packFile));
+    download('交通事故案件備份.json', new Blob([JSON.stringify({ version: BACKUP_VERSION, cases, files })], { type: 'application/json' }));
+    notice('已匯出案件與附件備份。');
+  } catch {
+    download('交通事故案件備份（僅案件）.json', new Blob([JSON.stringify({ version: BACKUP_VERSION, cases, files: [] })], { type: 'application/json' }));
+    notice('附件備份失敗，已匯出案件資料。', true);
+  }
+}
+
+$('backup-file').addEventListener('change', async ({ target }) => {
+  const file = target.files[0];
+  target.value = '';
+  if (!file) return;
+  let restored = [];
+  try {
+    const data = JSON.parse(await file.text());
+    const imported = parseBackup(data);
+    const ids = new Set(cases.map(({ id }) => id));
+    const added = imported.filter(({ id }) => !ids.has(id));
+    const newIds = new Set(added.map(({ id }) => id));
+    const files = restoreFiles(data.files ?? [], new Set(imported.map(({ id }) => id))).filter(({ caseId }) => newIds.has(caseId));
+    if (files.length) {
+      await saveFiles(files);
+      restored = files;
+    }
+    const next = [...cases, ...added];
+    const previous = activeId;
+    activeId ??= next[0]?.id;
+    if (!storeCases(next)) {
+      activeId = previous;
+      throw new Error('無法儲存匯入資料。');
+    }
+    cases = next;
+    refreshCases();
+    notice(`已匯入 ${added.length} 筆案件與 ${files.length} 個附件。${added.length < imported.length ? '已略過瀏覽器現有案件。' : ''}`);
+  } catch (error) {
+    if (restored.length) await removeFiles(restored.map(({ id }) => id)).catch(() => {});
+    notice(error instanceof SyntaxError ? '無法讀取備份檔案。' : '匯入失敗，請確認備份格式與儲存空間。', true);
+  }
+});
+
+async function refreshReport() {
+  const revision = ++activeReport;
+  const claim = current();
+  const type = $('report-type').value;
+  const orientation = $('report-orientation').value === 'landscape' ? 'landscape' : 'portrait';
+  $('report-extra-field').hidden = type !== 'calculation';
+  const includeExtras = type === 'calculation' && $('report-extra').checked;
+  const files = includeExtras ? await listFiles(claim.id).catch(() => []) : [];
+  if (revision !== activeReport) return;
+  const markup = renderReport(claim, type, { files, includeExtras });
+  const print = $('print-report');
+  print.dataset.orientation = orientation;
+  print.innerHTML = markup;
+  $('page-size').textContent = `@page { size: A4 ${orientation}; margin: 12mm; }`;
+  $('report-preview').innerHTML = `<article class="paper" data-orientation="${orientation}">${markup}</article>`;
+  $('report-preview').scrollTop = 0;
+}
+
+async function report(type) {
+  $('report-type').value = type;
+  $('report-extra').checked = false;
+  await refreshReport();
+  if (!$('report-dialog').open) $('report-dialog').showModal();
+}
+
+$('report-type').addEventListener('change', refreshReport);
+$('report-orientation').addEventListener('change', refreshReport);
+$('report-extra').addEventListener('change', refreshReport);
+$('item-search').addEventListener('input', refreshItems);
+$('group-filter').addEventListener('change', refreshItems);
+$('case-search').addEventListener('input', refreshCases);
+
+function handleClick(event) {
+  const button = event.target.closest('button[data-action], button[data-view]');
+  if (!button) return;
+  if (button.dataset.view) {
+    navigate(button.dataset.view);
+    return;
+  }
+  const id = button.dataset.id;
+  switch (button.dataset.action) {
+    case 'close': button.closest('dialog').close(); break;
+    case 'new-case': openCaseDialog(); break;
+    case 'edit-case': openCaseDialog(activeId); break;
+    case 'open-case':
+      activeId = id;
+      $('item-search').value = '';
+      $('group-filter').value = '';
+      navigate('calculator');
+      storeCases();
+      break;
+    case 'delete-case': {
+      const claim = cases.find((record) => record.id === id);
+      confirmDelete('刪除案件與附件', claim.name, async () => {
+        const files = await listFiles(id);
+        const previous = activeId;
+        const next = cases.filter((record) => record.id !== id);
+        if (id === activeId) activeId = next[0]?.id;
+        if (!storeCases(next)) {
+          activeId = previous;
+          return;
+        }
+        cases = next;
+        refreshCases();
+        if (files.length) await removeFiles(files.map((file) => file.id));
+        notice('已刪除案件與附件。');
+      });
+      break;
+    }
+    case 'new-item': openItemDialog(); break;
+    case 'edit-item': openItemDialog(current().items.find((item) => item.id === id)); break;
+    case 'delete-item': {
+      const claim = current();
+      const item = claim.items.find((record) => record.id === id);
+      confirmDelete('刪除損害項目', item.name, () => {
+        claim.items = claim.items.filter((record) => record.id !== id);
+        touch(claim);
+        refreshItems();
+        refreshSummary();
+      });
+      break;
+    }
+    case 'report': void report(view === 'documents' ? 'settlement' : 'calculation'); break;
+    case 'settlement-report': void report('settlement'); break;
+    case 'print': void refreshReport().then(() => window.print()); break;
+    case 'upload': $('attachment-file').click(); break;
+    case 'preview-file': previewAttachment(currentFiles.find((file) => file.id === id)); break;
+    case 'download-file': {
+      const file = currentFiles.find((record) => record.id === id);
+      download(file.name, file.blob);
+      break;
+    }
+    case 'delete-file': {
+      const file = currentFiles.find((record) => record.id === id);
+      confirmDelete('刪除佐證附件', file.name, async () => {
+        await removeFiles([id]);
+        await refreshFiles();
+        notice('已刪除附件。');
+      });
+      break;
+    }
+    case 'export': void exportBackup(); break;
+    case 'import': $('backup-file').click(); break;
+  }
+}
+
+document.addEventListener('click', handleClick);
+let wheelDistance = 0;
+let lastWheel = 0;
+let lastStep = -Infinity;
+document.addEventListener('focusin', () => { wheelDistance = 0; lastWheel = 0; lastStep = -Infinity; });
+document.addEventListener('wheel', (event) => {
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement) || document.activeElement !== input ||
+      !['number', 'date', 'time'].includes(input.type) || input.disabled || input.readOnly ||
+      event.ctrlKey || event.metaKey || event.shiftKey || !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+  event.preventDefault();
+  const now = performance.now();
+  const pixels = event.deltaY * (event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? 100 : 1);
+  if (now - lastWheel > 220 || Math.sign(pixels) !== Math.sign(wheelDistance)) wheelDistance = 0;
+  lastWheel = now;
+  wheelDistance += Math.max(-100, Math.min(100, pixels));
+  if (Math.abs(wheelDistance) < 80 || now - lastStep < 115) return;
+  const before = input.value;
+  const count = input.type === 'number' && input.step === '.01' ? 100 : 1;
+  const up = wheelDistance < 0;
+  wheelDistance = 0;
+  lastStep = now;
+  if (!before && input.type !== 'number') return;
+  if (up) input.stepUp(count);
+  else input.stepDown(count);
+  if (before !== input.value) input.dispatchEvent(new Event('input', { bubbles: true }));
+}, { passive: false });
+
+$('group-filter').insertAdjacentHTML('beforeend', options(GROUPS));
+itemForm.elements.group.innerHTML = options(GROUPS);
+itemForm.elements.method.innerHTML = options(METHODS);
+for (const party of ['a', 'b']) {
+  $(`party-${party}`).insertAdjacentHTML('beforeend', Object.entries(PARTY_FIELDS).map(([key, label]) =>
+    `<label>${label}<input name="${party + key}" ${key === 'Phone' ? 'type="tel"' : ''} maxlength="${key === 'Address' ? 200 : 100}"></label>`).join(''));
+}
+renderView();

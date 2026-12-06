@@ -1,0 +1,268 @@
+import assert from 'node:assert/strict';
+import { mkdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { after, before, test } from 'node:test';
+import { chromium } from 'playwright-core';
+import { BACKUP_VERSION, blankItem, STORAGE_KEY } from '../docs/model.js';
+import { testCase } from './fixture.mjs';
+import { serve } from './server.mjs';
+
+const dimensions = [
+  ['桌機', 1440, 1000], ['平板', 768, 1024], ['手機', 390, 844], ['窄手機', 320, 740],
+];
+const artifacts = new URL('../test-results/', import.meta.url);
+let server;
+let url;
+let browser;
+
+before(async () => {
+  ({ server, url } = await serve());
+  browser = await chromium.launch(process.env.CLAIM_BROWSER_PATH
+    ? { executablePath: process.env.CLAIM_BROWSER_PATH }
+    : { channel: 'chrome' });
+  await mkdir(artifacts, { recursive: true });
+});
+after(async () => {
+  await browser?.close();
+  await new Promise((resolve) => server ? server.close(resolve) : resolve());
+});
+
+async function screen(page) {
+  const issues = await page.evaluate(() => {
+    const errors = [];
+    const dialog = document.querySelector('dialog[open]');
+    const root = dialog || document;
+    if (document.documentElement.scrollWidth > innerWidth) errors.push('頁面有橫向溢出');
+    if (dialog && dialog.scrollWidth > dialog.clientWidth + 1) errors.push('對話框有橫向溢出');
+    const topbar = document.querySelector('.topbar').getBoundingClientRect();
+    const topActions = document.querySelector('.top-actions').getBoundingClientRect();
+    if (!dialog && innerWidth <= 680 && (Math.abs(topbar.left - topActions.left) > 1 ||
+        Math.abs(topbar.right - topActions.right) > 1)) errors.push('手機頁首按鈕群組未置中');
+    for (const button of root.querySelectorAll('button')) {
+      const box = button.getBoundingClientRect();
+      if (!box.width || !box.height) continue;
+      const css = getComputedStyle(button);
+      const line = document.createRange();
+      line.selectNodeContents(button);
+      const textBox = line.getBoundingClientRect();
+      const tag = button.textContent.trim();
+      if (css.justifyContent !== 'center' || css.alignItems !== 'center' ||
+          Math.abs(textBox.left + textBox.width / 2 - box.left - box.width / 2) > 1.5 ||
+          Math.abs(textBox.top + textBox.height / 2 - box.top - box.height / 2) > 1.5) {
+        errors.push(`${tag} 按鈕文字未置中`);
+      }
+      const container = button.closest('.card, dialog, nav, .topbar');
+      if (!container) continue;
+      const parent = container.getBoundingClientRect();
+      const inset = container.matches('.topbar, nav') ? 0 : 7;
+      if (box.left - parent.left < inset - 1 || parent.right - box.right < inset - 1 ||
+          box.left < 0 || box.right > innerWidth + 1 || box.height < 44) {
+        errors.push(`${tag} 按鈕超出容器或間距不足`);
+      }
+      if (!container.matches('dialog') && (box.top < parent.top - 1 || box.bottom > parent.bottom + 1)) {
+        errors.push(`${tag} 按鈕超出容器上下邊界`);
+      }
+      if (parent.bottom >= 0 && box.top >= 1 && box.bottom <= innerHeight - 1 &&
+          !button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) {
+        errors.push(`${tag} 按鈕被遮住`);
+      }
+    }
+    return errors;
+  });
+  assert.deepEqual(issues, []);
+}
+
+async function fresh(options = {}) {
+  const context = await browser.newContext(options);
+  const page = await context.newPage();
+  page.setDefaultTimeout(6000);
+  page.on('pageerror', (error) => assert.fail(error.message));
+  await page.goto(url);
+  await page.locator('#current-case').waitFor();
+  return { context, page };
+}
+
+async function seedCase(page, claim) {
+  await page.evaluate(({ key, claim, version }) => localStorage.setItem(key, JSON.stringify({ version, cases: [claim] })), { key: STORAGE_KEY, claim, version: BACKUP_VERSION });
+  await page.reload();
+}
+
+for (const [name, width, height] of dimensions) {
+  test(`${name}的卡片、導覽、編輯、附件與報表按鈕對齊`, async () => {
+    const { page, context } = await fresh({ viewport: { width, height }, hasTouch: width < 900 });
+    try {
+      await seedCase(page, testCase());
+      await page.getByText('車輛維修', { exact: true }).waitFor();
+      await screen(page);
+      await page.screenshot({ path: fileURLToPath(new URL(`layout-${width}.png`, artifacts)), fullPage: true });
+      await page.getByRole('button', { name: '新增項目' }).click();
+      await page.locator('#item-form [name="method"]').selectOption('dayLoss');
+      await page.getByLabel('每日實際損失（元）', { exact: true }).waitFor();
+      await screen(page);
+      await page.getByRole('button', { name: '取消' }).click();
+      await page.getByRole('button', { name: 'A4 報表' }).click();
+      await screen(page);
+      await page.locator('#report-orientation').selectOption('landscape');
+      await page.locator('#report-preview [data-orientation="landscape"]').waitFor();
+      await screen(page);
+      await page.getByRole('button', { name: '關閉' }).click();
+      await page.getByRole('button', { name: '佐證與和解' }).click();
+      await screen(page);
+      await page.locator('#attachment-file').setInputFiles({ name: '維修估價.txt', mimeType: 'text/plain', buffer: Buffer.from('1500') });
+      await page.getByRole('button', { name: '下載', exact: true }).waitFor();
+      await screen(page);
+      await page.getByRole('button', { name: '案件管理' }).click();
+      await screen(page);
+      await page.getByRole('button', { name: '新增案件' }).click();
+      await screen(page);
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+test('案件、明細、日期滾輪、附件與備份可在瀏覽器操作', async () => {
+  const { page, context } = await fresh({ acceptDownloads: true });
+  try {
+    assert.equal(await page.locator('#net-amount').textContent(), '0');
+    assert.equal(await page.locator('input[name="salary"]').count(), 0);
+    const liability = page.getByRole('spinbutton', { name: '對方肇事責任' });
+    await liability.fill('90');
+    assert.equal(await page.locator('#net-amount').textContent(), '0');
+    await liability.dispatchEvent('wheel', { deltaY: -120 });
+    assert.equal(await liability.inputValue(), '91');
+    await liability.dispatchEvent('wheel', { deltaY: -120 });
+    assert.equal(await liability.inputValue(), '91');
+    await page.getByRole('heading', { name: '損害賠償試算' }).click();
+    await liability.dispatchEvent('wheel', { deltaY: -120 });
+    assert.equal(await liability.inputValue(), '91');
+    await page.getByRole('button', { name: '新增案件' }).click();
+    await page.getByLabel('案件名稱').fill('道路事故測試案');
+    const date = page.getByLabel('事故日期', { exact: true });
+    await date.fill('2025-08-14');
+    await date.dispatchEvent('wheel', { deltaY: -120 });
+    assert.equal(await date.inputValue(), '2025-08-15');
+    await page.getByRole('button', { name: '儲存案件' }).click();
+    await page.getByRole('button', { name: '新增項目' }).click();
+    await page.getByLabel('項目名稱').fill('拖吊費');
+    await page.locator('#item-form [name="group"]').selectOption('own');
+    await page.locator('#item-form [name="amount"]').fill('2300');
+    await page.getByRole('button', { name: '儲存項目' }).click();
+    assert.equal(await page.locator('#net-amount').textContent(), '2,300');
+    await page.getByRole('button', { name: '編輯', exact: true }).click();
+    await page.locator('#item-form [name="amount"]').fill('2500');
+    await page.getByRole('button', { name: '儲存項目' }).click();
+    await page.getByRole('searchbox', { name: '查詢項目' }).fill('不存在');
+    await page.getByText('查無符合的項目。').waitFor();
+    await page.getByRole('searchbox', { name: '查詢項目' }).fill('');
+    await page.getByRole('button', { name: '佐證與和解' }).click();
+    const sample = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1kAAAAASUVORK5CYII=', 'base64');
+    await page.locator('#attachment-file').setInputFiles({ name: '照片.png', mimeType: 'image/png', buffer: sample });
+    await page.getByRole('button', { name: '預覽', exact: true }).click();
+    await page.getByRole('dialog', { name: '照片.png' }).waitFor();
+    await page.getByRole('button', { name: '關閉' }).click();
+    await page.getByLabel('事故時間').fill('16:40');
+    await page.getByLabel('事故地點').fill('中山路口');
+    await page.getByLabel('付款方向').selectOption('b-to-a');
+    await page.getByLabel('約定和解金額').fill('2000');
+    await page.getByRole('button', { name: '預覽和解書' }).click();
+    assert.match(await page.locator('#report-preview').innerText(), /16:40[\s\S]*2,000/);
+    await page.getByRole('button', { name: '關閉' }).click();
+    await page.reload();
+    await page.getByRole('button', { name: '案件管理' }).click();
+    await page.getByRole('searchbox', { name: '查詢案件' }).fill('拖吊');
+    await page.getByRole('row', { name: /道路事故測試案/ }).waitFor();
+    const pending = page.waitForEvent('download');
+    await page.getByRole('button', { name: '匯出備份' }).click();
+    const backup = await (await pending).path();
+    const contents = JSON.parse(await readFile(backup, 'utf8'));
+    assert.equal(contents.files.length, 1);
+    assert.equal(contents.files[0].content, sample.toString('base64'));
+    const other = await fresh();
+    try {
+      await other.page.getByRole('button', { name: '案件管理' }).click();
+      await other.page.locator('#backup-file').setInputFiles({ name: '備份.json', mimeType: 'application/json', buffer: await readFile(backup) });
+      const row = other.page.getByRole('row', { name: /道路事故測試案/ });
+      await row.getByRole('button', { name: '開啟' }).click();
+      assert.equal(await other.page.locator('#net-amount').textContent(), '2,500');
+      await other.page.getByRole('button', { name: '刪除', exact: true }).click();
+      await other.page.getByRole('button', { name: '確認刪除' }).click();
+      assert.equal(await other.page.locator('#net-amount').textContent(), '0');
+      await other.page.getByRole('button', { name: '佐證與和解' }).click();
+      await other.page.getByRole('button', { name: '刪除', exact: true }).click();
+      await other.page.getByRole('button', { name: '確認刪除' }).click();
+      await other.page.getByText('尚未上傳附件。').waitFor();
+      await other.page.getByRole('button', { name: '案件管理' }).click();
+      await row.getByRole('button', { name: '刪除' }).click();
+      await other.page.getByRole('button', { name: '確認刪除' }).click();
+      await row.waitFor({ state: 'detached' });
+    } finally {
+      await other.context.close();
+    }
+  } finally {
+    await context.close();
+  }
+});
+
+test('公用版可輸入兩種工作收入損失，A4 僅列合計', async () => {
+  const { page, context } = await fresh();
+  try {
+    assert.equal(await page.locator('#current-case').textContent(), '未命名案件');
+    for (const entry of [
+      { method: 'dayLoss', name: '需隱藏的按日項目', amountField: 'dayAmount', amount: '825', days: '2.5' },
+      { method: 'income', name: '需隱藏的總額項目', amountField: 'amount', amount: '1400' },
+    ]) {
+      await page.getByRole('button', { name: '新增項目' }).click();
+      await page.locator('#item-form [name="name"]').fill(entry.name);
+      await page.locator('#item-form [name="method"]').selectOption(entry.method);
+      await page.locator(`#item-form [name="${entry.amountField}"]`).fill(entry.amount);
+      if (entry.days) await page.locator('#item-form [name="days"]').fill(entry.days);
+      await page.locator('#item-form [name="evidence"]').fill('需隱藏的個人備註');
+      await page.getByRole('button', { name: '儲存項目' }).click();
+    }
+    assert.equal(await page.locator('#net-amount').textContent(), '3,463');
+    const storage = JSON.parse(await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY));
+    assert.equal(storage.cases.length, 1);
+    assert.doesNotMatch(JSON.stringify(storage), /salary|divisor|wageLoss/);
+    await page.getByRole('button', { name: 'A4 報表' }).click();
+    const report = page.locator('#report-preview');
+    await report.getByText('工作收入損失合計').waitFor();
+    assert.match(await report.innerText(), /工作收入損失合計\s+依當事人填報金額\s+3,462\.5/);
+    assert.doesNotMatch(await report.innerText(), /需隱藏|825|2,062\.5|1,400/);
+  } finally {
+    await context.close();
+  }
+});
+
+test('報表兩種方向與車損部分和解書可輸出為 PDF，明細可跨頁', async () => {
+  const { page, context } = await fresh();
+  try {
+    const path = (file) => join(process.cwd(), 'test-results', file);
+    await seedCase(page, testCase());
+    await page.getByRole('button', { name: 'A4 報表' }).click();
+    for (const type of ['calculation', 'settlement']) {
+      await page.locator('#report-type').selectOption(type);
+      await page.locator('#report-preview').getByRole('heading', { name: type === 'calculation'
+        ? '交通事故損害賠償試算表' : '交通事故財物損害部分和解書', exact: true }).waitFor();
+      for (const orientation of ['portrait', 'landscape']) {
+        await page.locator('#report-orientation').selectOption(orientation);
+        await page.locator(`#report-preview [data-orientation="${orientation}"]`).waitFor();
+        const pdf = await page.pdf({ path: path(`${type}-${orientation}.pdf`), preferCSSPageSize: true, printBackground: true });
+        const box = pdf.toString('latin1').match(/\/MediaBox\s*\[0 0 ([\d.]+) ([\d.]+)\]/);
+        const [width, height] = box.slice(1).map(Number);
+        const expected = orientation === 'portrait' ? [595, 842] : [842, 595];
+        assert.ok(Math.abs(width - expected[0]) < 2 && Math.abs(height - expected[1]) < 2);
+      }
+    }
+    const claim = testCase();
+    for (let i = 1; i <= 55; i++) claim.items.push({ ...blankItem(), name: `跨頁驗證項目 ${i}`, amount: i });
+    await seedCase(page, claim);
+    await page.getByRole('button', { name: 'A4 報表' }).click();
+    await page.locator('#report-preview').getByText('跨頁驗證項目 55', { exact: true }).waitFor();
+    const pdf = await page.pdf({ path: path('multipage-test.pdf'), preferCSSPageSize: true, printBackground: true });
+    assert.ok((pdf.toString('latin1').match(/\/Type \/Page\b/g)?.length ?? 0) > 1);
+  } finally {
+    await context.close();
+  }
+});
