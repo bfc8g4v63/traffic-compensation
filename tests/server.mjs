@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 
 const assets = {
   '/index.html': 'text/html; charset=utf-8',
+  '/favicon.ico': 'image/x-icon',
   '/style.css': 'text/css; charset=utf-8',
   '/app.js': 'text/javascript; charset=utf-8',
   '/model.js': 'text/javascript; charset=utf-8',
