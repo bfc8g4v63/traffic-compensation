@@ -1,3 +1,4 @@
+import * as drive from './drive.js';
 import { allowedFile, canPreview, listFiles, packFile, removeFiles, restoreFiles, saveFiles } from './attachments.js';
 import { BACKUP_VERSION, blankItem, calculate, formatDate, formatDetail, formatMoney, GROUPS, isIncomeLoss, INSURANCE_TERMS, itemAmount, itemBasis, makeCase, METHODS, parseBackup, PARTY_FIELDS, SCOPES, settlementParties, STORAGE_KEY } from './model.js';
 import { breakdown, directionLabel, escapeHtml as h, renderReport } from './report.js';
@@ -31,6 +32,20 @@ function notice(message, error = false) {
   display.toggleAttribute('data-error', error);
 }
 
+let syncing = false;
+let syncTimer;
+let revision = 0;
+let queue = Promise.resolve();
+let knownVersion;
+const driveStatus = message => { $('drive-status').textContent = message; };
+function scheduleSync() {
+  revision++;
+  if (!syncing) return;
+  driveStatus('有變更待同步。');
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => runDrive(uploadCases), 1500);
+}
+
 function storeCases(next = cases) {
   if (storageReadFailed) {
     notice('原有的瀏覽器資料無法讀取。匯出目前案件備份後，再處理原儲存資料。', true);
@@ -38,6 +53,7 @@ function storeCases(next = cases) {
   }
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: BACKUP_VERSION, activeId, cases: next }));
+    scheduleSync();
     return true;
   } catch {
     notice('瀏覽器儲存失敗。請匯出目前案件備份。', true);
@@ -420,12 +436,80 @@ $('attachment-file').addEventListener('change', async ({ target }) => {
   }
 });
 
+async function backupData() {
+  const snapshots = structuredClone(cases);
+  const ids = new Set(snapshots.map(c => c.id));
+  const files = await Promise.all((await listFiles()).filter(f => ids.has(f.caseId)).map(packFile));
+  return { version: BACKUP_VERSION, cases: snapshots, activeId, files };
+}
+
+function runDrive(action) {
+  queue = queue.then(action).catch(error => {
+    syncing = false;
+    clearTimeout(syncTimer);
+    driveStatus(error.message || '雲端操作未完成，請重新連接。');
+  });
+}
+function version(file) { return file ? file.id + '/' + file.modifiedTime : ''; }
+
+async function uploadCases() {
+  if (!syncing) return;
+  if (storageReadFailed) throw new Error('請先復原本機案件資料。');
+  if (knownVersion !== version(await drive.latest())) throw new Error('雲端已有其他裝置的更新。請先匯出本機備份，再開啟最新雲端案件。');
+  const start = revision;
+  const backup = await backupData();
+  if (revision !== start) return;
+  const uploaded = await drive.write(backup);
+  knownVersion = version(uploaded);
+  driveStatus(revision === start ? '案件與附件已同步至 Google 雲端硬碟。' : '有變更待同步。');
+}
+
+$('drive-connect').onclick = () => runDrive(async () => {
+  syncing = false;
+  $('drive-open').disabled = $('drive-save').disabled = true;
+  await drive.connect();
+  knownVersion = version(await drive.latest());
+  $('drive-open').disabled = !knownVersion;
+  $('drive-save').disabled = false;
+  driveStatus(knownVersion ? '已連接，可開啟最新雲端案件。' : '已連接。首次同步請選「同步此裝置的案件與附件」。');
+});
+$('drive-save').onclick = () => runDrive(async () => {
+  if (knownVersion && !syncing && !confirm('將此裝置全部案件設為最新雲端版本？')) return;
+  syncing = true;
+  await uploadCases();
+});
+$('drive-open').onclick = () => runDrive(async () => {
+  if (!confirm('將本機案件清單換成最新雲端版本？如需保留本機修改，請先匯出備份。')) return;
+  syncing = false;
+  const start = revision;
+  const file = await drive.latest();
+  if (!file) throw new Error('尚無雲端案件。');
+  const data = await drive.read(file.id);
+  const next = parseBackup(data);
+  const originals = new Map(next.map(c => [c.id, crypto.randomUUID()]));
+  const files = restoreFiles(data.files, new Set(originals.keys()));
+  const previousFiles = await listFiles();
+  for (const f of files) f.caseId = originals.get(f.caseId);
+  for (const c of next) c.id = originals.get(c.id);
+  await saveFiles(files);
+  const previousId = activeId;
+  activeId = originals.get(data.activeId) ?? next[0]?.id;
+  if (revision !== start || !storeCases(next)) {
+    activeId = previousId;
+    await removeFiles(files.map(f => f.id));
+    throw new Error('本機資料已變更或無法儲存，請重試。');
+  }
+  cases = next;
+  refreshCases();
+  knownVersion = version(file);
+  syncing = true;
+  await removeFiles(previousFiles.map(f => f.id));
+  driveStatus('已開啟雲端案件，後續變更會自動同步。');
+});
+
 async function exportBackup() {
   try {
-    const allFiles = await listFiles();
-    const activeIds = new Set(cases.map(({ id }) => id));
-    const files = await Promise.all(allFiles.filter(({ caseId }) => activeIds.has(caseId)).map(packFile));
-    download('交通事故案件備份.json', new Blob([JSON.stringify({ version: BACKUP_VERSION, cases, files })], { type: 'application/json' }));
+    download('交通事故案件備份.json', new Blob([JSON.stringify(await backupData())], { type: 'application/json' }));
     notice('已匯出案件與附件備份。');
   } catch {
     download('交通事故案件備份（僅案件）.json', new Blob([JSON.stringify({ version: BACKUP_VERSION, cases, files: [] })], { type: 'application/json' }));
@@ -561,6 +645,7 @@ function handleClick(event) {
       const file = currentFiles.find((record) => record.id === id);
       confirmDelete('刪除佐證附件', file.name, async () => {
         await removeFiles([id]);
+        scheduleSync();
         await refreshFiles();
         notice('已刪除附件。');
       });

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="車禍損害賠償試算、佐證管理與交通事故和解書。">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; frame-src https://accounts.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src https://accounts.google.com https://www.googleapis.com; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="theme-color" content="#172e3e">
   <link rel="icon" href="./favicon.ico" type="image/x-icon" sizes="16x16 24x24 32x32 48x48 64x64 128x128">
   <title>車禍損害賠償試算</title>
@@ -22,7 +22,7 @@
         <button type="button" class="nav-button" data-view="documents">佐證與和解</button>
         <button type="button" class="nav-button" data-view="cases">案件管理</button>
       </nav>
-      <p class="rail-note">案件與附件只儲存在此瀏覽器。</p>
+      <p class="rail-note">案件與附件儲存在此瀏覽器，可於案件管理連接 Google 雲端硬碟。</p>
     </aside>
     <main id="workspace">
       <header class="topbar">
@@ -132,6 +132,10 @@
         </section>
       </div>
       <div id="cases-view" hidden>
+        <section class="card"><h2>Google 雲端硬碟</h2>
+          <div class="actions"><button class="button" id="drive-connect">連接 Google 帳號</button><button class="button" id="drive-open" disabled>開啟最新雲端案件</button><button class="button" id="drive-save" disabled>同步此裝置的案件與附件</button></div>
+          <p id="drive-status" role="status">連接後可開啟雲端案件，或將此裝置的案件同步到雲端。</p>
+        </section>
         <section class="card case-list">
           <div class="card-heading"><h2>案件清單</h2><div class="actions"><button type="button" class="button" data-action="import">匯入備份</button><button type="button" class="button" data-action="export">匯出備份</button></div></div>
           <input type="file" id="backup-file" accept=".json,application/json" hidden>

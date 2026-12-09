@@ -308,3 +308,57 @@ test('報表兩種方向與車損部分和解書可輸出為 PDF，明細可跨�
     await context.close();
   }
 });
+test('Google Drive backups carry case edits and attachments across independent browsers', async () => {
+  let saved;
+  let version = 0;
+  async function device() {
+    const context = await browser.newContext();
+    await context.addInitScript(() => {
+      window.google = { accounts: { oauth2: {
+        initTokenClient: ({ callback }) => ({ requestAccessToken: () => callback({ access_token: 'mock', expires_in: 1000 }) }),
+        hasGrantedAllScopes: () => true,
+      } } };
+    });
+    await context.route('https://www.googleapis.com/**', async route => {
+      const req = route.request();
+      const meta = () => ({ id: 'test-id', modifiedTime: String(version) });
+      let json;
+      if (req.method() === 'POST' || req.method() === 'PATCH') {
+        const body = req.postData();
+        saved = JSON.parse(req.method() === 'PATCH' ? body : body.split('\r\n').find(line => line.startsWith('{"version"')));
+        version++;
+        json = meta();
+      } else json = req.url().includes('alt=media') ? saved : { files: version ? [meta()] : [] };
+      await route.fulfill({ json });
+    });
+    const page = await context.newPage();
+    page.on('dialog', dialog => dialog.accept());
+    await page.goto(url);
+    return { page, context };
+  }
+  const first = await device();
+  const second = await device();
+  try {
+    await seedCase(first.page, testCase());
+    await first.page.getByRole('button', { name: '佐證與和解' }).click();
+    await first.page.locator('#attachment-file').setInputFiles({ name: 'receipt.txt', mimeType: 'text/plain', buffer: Buffer.from('receipt') });
+    await first.page.getByText('receipt.txt', { exact: true }).waitFor();
+    await first.page.getByRole('button', { name: '案件管理' }).click();
+    await first.page.locator('#drive-connect').click();
+    await first.page.locator('#drive-save').click();
+    await first.page.getByText('案件與附件已同步至 Google 雲端硬碟。').waitFor();
+    await first.page.getByRole('button', { name: '案件試算' }).click();
+    await first.page.locator('#own-liability').fill('17');
+    await first.page.waitForFunction(() => document.querySelector('#drive-status').textContent.includes('已同步'));
+    await second.page.getByRole('button', { name: '案件管理' }).click();
+    await second.page.locator('#drive-connect').click();
+    await second.page.locator('#drive-open').click();
+    await second.page.getByText('已開啟雲端案件，後續變更會自動同步。').waitFor();
+    await second.page.getByRole('button', { name: '案件試算' }).click();
+    assert.equal(await second.page.locator('#own-liability').inputValue(), '17');
+    await second.page.getByRole('button', { name: '佐證與和解' }).click();
+    await second.page.getByText('receipt.txt', { exact: true }).waitFor();
+  } finally {
+    await Promise.all([first.context.close(), second.context.close()]);
+  }
+});
