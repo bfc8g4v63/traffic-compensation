@@ -4,6 +4,32 @@ import { BACKUP_VERSION, blankItem, calculate, formatMoney, itemAmount, parseBac
 import { renderReport } from '../docs/report.js';
 import { testCase } from './fixture.mjs';
 
+test('all 101 liability percentages offset property and other losses in reports', () => {
+  const claim = testCase();
+  claim.items = [
+    { ...blankItem(), name: '機車維修', group: 'own', amount: 15150 },
+    { ...blankItem(), name: '外套', group: 'own', amount: 1290 },
+    { ...blankItem(), name: '對方車損', group: 'other', amount: 20927 },
+    { ...blankItem(), name: '醫療', group: 'injury', amount: 3000 },
+  ];
+  claim.insurance = 500;
+  claim.settlement.scope = 'civil';
+  for (let percentage = 0; percentage <= 100; percentage++) {
+    claim.liability = percentage;
+    const result = calculate(claim);
+    const property = 16440 * percentage / 100 - 20927 * (100 - percentage) / 100;
+    const net = property + Math.max(0, 3000 * percentage / 100 - 500);
+    assert.ok(Math.abs(result.propertyNet - property) < 1e-8);
+    assert.ok(Math.abs(result.net - net) < 1e-8);
+    for (const type of ['calculation', 'settlement']) {
+      const html = renderReport(claim, type);
+      assert.ok(html.includes(`16,440 × ${percentage}%`));
+      assert.ok(html.includes(`20,927 × ${100 - percentage}%`));
+      assert.ok(html.includes(formatMoney(Math.abs(net))));
+    }
+  }
+});
+
 test('calculates a lump sum and a daily income loss without monthly salary', () => {
   const claim = testCase();
   assert.equal(formatMoney(calculate(claim).net), '19,300');

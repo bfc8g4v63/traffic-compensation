@@ -12,13 +12,13 @@ export function directionLabel(net, label = '預估淨') {
 
 export function breakdown(result, scope = 'civil') {
   const vehicle = [
-    ['對方應賠我方財損', result.ownPropertyReceivable],
-    ['我方應賠對方財損', result.otherPropertyPayable],
+    [`對方應賠我方財損（${formatDetail(result.groups.own)} × ${100 - result.ownLiability}%）`, result.ownPropertyReceivable],
+    [`我方應賠對方財損（${formatDetail(result.groups.other)} × ${result.ownLiability}%）`, result.otherPropertyPayable],
     [directionLabel(result.propertyNet, '財損抵銷後淨'), Math.abs(result.propertyNet), true],
   ];
   const injury = [
     ['人身損害原始金額', result.groups.injury],
-    ['按肇責計算後人傷賠償', result.injuryBeforeInsurance],
+    [`按肇責計算後人傷賠償（${formatDetail(result.groups.injury)} × ${100 - result.ownLiability}%）`, result.injuryBeforeInsurance],
     ['實際抵扣強制險給付', result.insuranceApplied],
     ['抵扣後人傷賠償', result.injuryReceivable, true],
   ];

@@ -129,6 +129,14 @@ test('案件、明細、日期滾輪、附件與備份可在瀏覽器操作', as
     assert.equal(await page.locator('input[name="salary"]').count(), 0);
     const liability = page.getByRole('spinbutton', { name: '對方肇事責任' });
     await liability.fill('90');
+    assert.equal(await page.locator('#own-liability').inputValue(), '10');
+    await page.locator('#own-liability').fill('27');
+    assert.equal(await liability.inputValue(), '73');
+    assert.equal(await page.locator('#liability-range').inputValue(), '73');
+    await page.reload();
+    assert.equal(await page.locator('#own-liability').inputValue(), '27');
+    assert.equal(await liability.inputValue(), '73');
+    await liability.fill('90');
     assert.equal(await page.locator('#net-amount').textContent(), '0');
     await liability.dispatchEvent('wheel', { deltaY: -120 });
     assert.equal(await liability.inputValue(), '91');

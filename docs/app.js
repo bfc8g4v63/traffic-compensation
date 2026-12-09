@@ -72,7 +72,7 @@ function touch(claim) {
 function refreshSummary() {
   const claim = current();
   const result = calculate(claim);
-  $('own-liability').textContent = `我方肇事責任 ${result.ownLiability}%`;
+  $('own-liability').value = result.ownLiability;
   range.style.setProperty('--range-fill', `${claim.liability}%`);
   $('net-label').textContent = directionLabel(result.net);
   $('net-amount').textContent = formatMoney(Math.abs(result.net));
@@ -308,10 +308,26 @@ function handleSetting(input) {
   refreshItems();
 }
 
-settings.addEventListener('input', ({ target }) => handleSetting(target));
+settings.addEventListener('input', ({ target }) => {
+  if (target.id === 'own-liability') {
+    if (!target.validity.valid) {
+      target.setAttribute('aria-invalid', 'true');
+      return;
+    }
+    target.removeAttribute('aria-invalid');
+    settings.elements.liability.value = 100 - target.valueAsNumber;
+    handleSetting(settings.elements.liability);
+    return;
+  }
+  handleSetting(target);
+});
 settings.addEventListener('submit', (event) => event.preventDefault());
 settings.addEventListener('focusout', ({ target }) => {
-  if (target.getAttribute('aria-invalid') === 'true') fillForm(settings, current());
+  if (target.getAttribute('aria-invalid') === 'true') {
+    fillForm(settings, current());
+    $('own-liability').value = 100 - current().liability;
+    target.removeAttribute('aria-invalid');
+  }
 });
 range.addEventListener('input', () => {
   settings.elements.liability.value = range.value;

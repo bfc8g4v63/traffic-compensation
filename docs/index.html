@@ -45,7 +45,9 @@
                 <input id="liability" name="liability" type="number" min="0" max="100" step="1" required>
                 <input id="liability-range" type="range" min="0" max="100" step="1" aria-label="調整對方肇事責任">
                 <div class="range-labels" aria-hidden="true"><span>0%</span><span>50%</span><span>100%</span></div>
-                <p id="own-liability">我方肇事責任 0%</p>
+                <label for="own-liability">我方肇事責任（%）</label>
+                <input id="own-liability" type="number" min="0" max="100" step="1" required>
+                <p class="help">雙方比例合計 100%，每次可調整 1%。修改任一方即自動更新另一方及抵銷後總額。</p>
               </div>
               <div class="form-grid">
                 <label>總治療期間（月）<input name="months" type="number" min="0" max="120" step="1" required></label>
