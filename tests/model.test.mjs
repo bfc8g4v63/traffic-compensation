@@ -17,10 +17,11 @@ test('all 101 liability percentages offset property and other losses in reports'
   for (let percentage = 0; percentage <= 100; percentage++) {
     claim.liability = percentage;
     const result = calculate(claim);
-    const property = 16440 * percentage / 100 - 20927 * (100 - percentage) / 100;
-    const net = property + Math.max(0, 3000 * percentage / 100 - 500);
-    assert.ok(Math.abs(result.propertyNet - property) < 1e-8);
-    assert.ok(Math.abs(result.net - net) < 1e-8);
+    const toOther = Math.round(20927 * (100 - percentage) / 100);
+    const property = Math.round(16440 * percentage / 100) - toOther;
+    const net = Math.round(16440 * percentage / 100 + Math.max(0, 3000 * percentage / 100 - 500)) - toOther;
+    assert.equal(result.propertyNet, property);
+    assert.equal(result.net, net);
     for (const type of ['calculation', 'settlement']) {
       const html = renderReport(claim, type);
       assert.ok(html.includes(`16,440 × ${percentage}%`));
@@ -144,7 +145,7 @@ test('plan backups keep separate terms and reject incompatible or missing damage
   assert.throws(read);
 });
 
-test('plan annex adds selected gross losses once and keeps the negotiated amount separate', () => {
+test('plan annex rounds its selected losses and nets reciprocal liability payments', () => {
   const claim = testCase();
   const draft = claim.settlement;
   const [vehicle, other, , , wagesPerDay, wagesTotal] = claim.items;
@@ -159,11 +160,13 @@ test('plan annex adds selected gross losses once and keeps the negotiated amount
   };
   const html = renderReport(claim, 'settlement');
   const [, annex] = html.split('<section class="report-annex">');
-  assert.match(annex, /工作收入損失合計[\s\S]*4,100.34/);
-  assert.match(annex, /我方所列損害小計<\/th><td class="paper-num">16,100.34/);
-  assert.match(annex, /對方所列損害小計<\/th><td class="paper-num">4,800/);
-  assert.match(annex, /所列項目試算總計<\/th><td class="paper-num">20,900.34/);
-  assert.doesNotMatch(annex, /醫療支出|後續照護|8,500/);
+  assert.match(annex, /工作收入損失合計[\s\S]*4,100<\/td>/);
+  assert.match(annex, /甲方所列損害小計<\/th><td class="paper-num">16,100<\/td>/);
+  assert.match(annex, /乙方所列損害小計<\/th><td class="paper-num">4,800<\/td>/);
+  assert.match(annex, /甲方給付乙方<\/th><td class="paper-num">1,440/);
+  assert.match(annex, /乙方給付甲方<\/th><td class="paper-num">11,270/);
+  assert.match(annex, /抵銷後淨給付　乙方給付甲方<\/th><td class="paper-num">9,830/);
+  assert.doesNotMatch(annex, /醫療支出|後續照護|8,500|20,900|我方|對方|\d\.\d/);
   assert.match(html, /約定金額　新臺幣 8,500 元整/);
 });
 

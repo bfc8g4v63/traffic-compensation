@@ -99,8 +99,9 @@ h1 { font-size: clamp(1.65rem, 2.8vw, 2.2rem); line-height: 1.25; font-weight: 8
 .settings-form { margin-top: 15px; }
 .liability-box { display: grid; grid-template-columns: 1fr 76px; align-items: center; gap: 3px 12px; border: 1px solid var(--stroke); background: #f4f7f9; border-radius: 7px; padding: 12px 14px; margin-bottom: 14px; }
 .liability-box label { font-weight: 700; }
-#liability { min-height: 38px; }
-#liability-range, .range-labels, #own-liability { grid-column: 1 / -1; }
+#liability-a, #liability-b { min-height: 38px; }
+.role-control { margin-bottom: 12px; }
+#liability-range, .range-labels, .liability-box .help { grid-column: 1 / -1; }
 #liability-range {
   appearance: none;
   display: block;
@@ -115,7 +116,6 @@ h1 { font-size: clamp(1.65rem, 2.8vw, 2.2rem); line-height: 1.25; font-weight: 8
 #liability-range::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; border: 3px solid var(--accent); border-radius: 50%; background: #fff; }
 #liability-range::-moz-range-thumb { width: 13px; height: 13px; border: 3px solid var(--accent); border-radius: 50%; background: #fff; }
 .range-labels { display: flex; justify-content: space-between; color: var(--muted); font-size: .8125rem; }
-#own-liability { font-size: .875rem; color: var(--muted); }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 11px 14px; }
 .span-all { grid-column: 1 / -1; }
 label { min-width: 0; display: block; color: #314a5a; font-size: .9rem; font-weight: 650; }
@@ -302,8 +302,11 @@ body:has(dialog[open]) { overflow: hidden; }
   .paper[data-orientation="landscape"] .paper-terms h3 { margin-top: 6px; }
   .paper[data-orientation="landscape"] .paper-terms p { margin-bottom: 2px; }
   .paper[data-orientation="landscape"] .party-table :is(th, td) { padding-block: .65mm; }
-  .paper[data-orientation="landscape"]:has(.planned-terms) { line-height: 1.28; }
-  .paper[data-orientation="landscape"] .planned-terms :is(th, td) { padding-block: .65mm; }
+  .paper[data-orientation="landscape"]:has(.planned-terms) { line-height: 1.23; }
+  .paper[data-orientation="landscape"]:has(.planned-terms) .party-table :is(th, td),
+  .paper[data-orientation="landscape"] .planned-terms :is(th, td) { padding-block: .55mm; }
+  .paper[data-orientation="landscape"] .planned-terms .paper-payment { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 12px; }
+  .paper[data-orientation="landscape"] .payment-details { grid-column: 1 / -1; }
   .paper[data-orientation="landscape"] .accident-details {
     display: grid;
     grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);

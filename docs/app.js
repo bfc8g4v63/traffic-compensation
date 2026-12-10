@@ -1,6 +1,6 @@
 import * as drive from './drive.js';
 import { allowedFile, canPreview, listFiles, packFile, removeFiles, restoreFiles, saveFiles } from './attachments.js';
-import { agreementFields, BACKUP_VERSION, blankItem, calculate, formatDate, formatDetail, formatMoney, GROUPS, isIncomeLoss, INSURANCE_TERMS, itemAmount, itemBasis, ITEM_DISPOSITIONS, makeCase, METHODS, parseBackup, PARTY_FIELDS, planDispositions, planDraft, planItem, SCOPES, SETTLEMENT_PLANS, settlementParties, STORAGE_KEY } from './model.js';
+import { agreementFields, BACKUP_VERSION, blankItem, calculate, formatDate, formatDetail, formatMoney, GROUPS, groupLabel, groupSide, isIncomeLoss, INSURANCE_TERMS, itemAmount, itemBasis, ITEM_DISPOSITIONS, liabilityByRole, makeCase, METHODS, parseBackup, PARTY_FIELDS, partyRoles, partyText, paymentDirection, planDispositions, planDraft, planItem, SCOPES, SETTLEMENT_PLANS, settlementParties, STORAGE_KEY } from './model.js';
 import { breakdown, directionLabel, escapeHtml as h, renderReport } from './report.js';
 
 const $ = (id) => document.getElementById(id);
@@ -89,32 +89,67 @@ function touch(claim) {
   storeCases();
 }
 
+function refreshLiability(claim) {
+  const { first, second } = liabilityByRole(claim);
+  $('liability-a').value = first;
+  $('liability-b').value = second;
+  range.value = first;
+  range.style.setProperty('--range-fill', `${first}%`);
+}
+
 function refreshSummary() {
   const claim = current();
   const result = calculate(claim);
-  $('own-liability').value = result.ownLiability;
-  range.style.setProperty('--range-fill', `${claim.liability}%`);
-  $('net-label').textContent = directionLabel(result.net);
+  const roles = partyRoles(claim.settlement);
+  refreshLiability(claim);
+  $('net-label').textContent = `抵銷後淨給付　${directionLabel(result.net, roles)}`;
   $('net-amount').textContent = formatMoney(Math.abs(result.net));
-  $('result-breakdown').innerHTML = breakdown(result).map(([label, value, emphasis]) =>
+  $('result-breakdown').innerHTML = breakdown(result, roles).map(([label, value, emphasis]) =>
     `<div${emphasis ? ' class="emphasis"' : ''}><dt>${label}</dt><dd>${formatMoney(value)}</dd></div>`).join('');
+}
+
+const roleOrder = (group, roles) => Number(roles[groupSide(group)] === '乙方');
+
+function refreshRoleLabels(claim) {
+  const draft = claim.settlement;
+  const roles = partyRoles(draft);
+  const groups = Object.keys(GROUPS).sort((a, b) => roleOrder(a, roles) - roleOrder(b, roles));
+  const markup = groups.map((key) => `<option value="${key}">${groupLabel(key, roles)}</option>`).join('');
+  const filter = $('group-filter');
+  const previous = filter.value;
+  filter.innerHTML = '<option value="">全部類別</option>' + markup;
+  filter.value = previous;
+  itemForm.elements.group.innerHTML = markup;
+  for (const { role, side } of settlementParties(draft)) {
+    const party = $(`party-${side}`);
+    $(`party-${side}-heading`).textContent = role;
+    if (role === '甲方' && party !== party.parentElement.firstElementChild) party.parentElement.prepend(party);
+  }
+  const direction = draftForm.elements.direction;
+  for (const value of ['a-to-b', 'b-to-a']) {
+    const option = direction.querySelector(`[value="${value}"]`);
+    option.textContent = paymentDirection(value, roles);
+    if (option.textContent.startsWith('甲方')) direction.insertBefore(option, direction.options[1]);
+  }
 }
 
 function refreshItems() {
   const claim = current();
+  const roles = partyRoles(claim.settlement);
   const query = normalize($('item-search').value);
   const group = $('group-filter').value;
   const found = claim.items.filter((item) =>
-    (!group || item.group === group) && normalize(`${item.name} ${item.evidence} ${GROUPS[item.group]}`).includes(query));
+    (!group || item.group === group) && normalize(`${partyText(item.name, roles)} ${partyText(item.evidence, roles)} ${groupLabel(item.group, roles)}`).includes(query))
+    .sort((a, b) => roleOrder(a.group, roles) - roleOrder(b.group, roles));
   $('item-count').textContent = `${found.length} 筆`;
   $('item-table').innerHTML = !found.length
     ? `<p class="empty">${claim.items.length ? '查無符合的項目。' : '尚未新增損害項目。'}</p>`
     : `<table class="records item-records" aria-label="損害明細"><colgroup><col><col><col><col></colgroup>
       <thead><tr><th scope="col">項目及類別</th><th scope="col">計算依據與佐證</th><th scope="col" class="amount-cell">金額（元）</th><th scope="col" class="action-cell">操作</th></tr></thead>
       <tbody>${found.map((item) => `<tr>
-      <td><span class="record-name">${h(item.name)}</span><span class="record-meta">${GROUPS[item.group]}</span></td>
-      <td class="secondary-cell">${itemBasis(item, claim)}${item.evidence ? `<span class="record-meta">${h(item.evidence)}</span>` : ''}</td>
-      <td class="amount-cell">${formatDetail(itemAmount(item, claim))}</td>
+      <td><span class="record-name">${h(partyText(item.name, roles))}</span><span class="record-meta">${groupLabel(item.group, roles)}</span></td>
+      <td class="secondary-cell">${itemBasis(item, claim)}${item.evidence ? `<span class="record-meta">${h(partyText(item.evidence, roles))}</span>` : ''}</td>
+      <td class="amount-cell">${formatMoney(itemAmount(item, claim))}</td>
       <td class="action-cell"><div class="actions">${action('edit-item', '編輯', item.id)}${action('delete-item', '刪除', item.id, 'text-danger')}</div></td></tr>`).join('')}</tbody></table>`;
 }
 
@@ -122,7 +157,7 @@ function refreshCases() {
   const query = normalize($('case-search').value);
   const found = cases.filter((claim) => normalize([
     claim.name, claim.date, formatDate(claim.date), claim.notes,
-    ...claim.items.flatMap((item) => [item.name, item.evidence]),
+    ...claim.items.flatMap((item) => [partyText(item.name, partyRoles(claim.settlement)), item.evidence]),
   ].join(' ')).includes(query)).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   $('case-count').textContent = `${found.length} 筆`;
   $('case-table').innerHTML = !found.length
@@ -133,7 +168,7 @@ function refreshCases() {
         const { net } = calculate(claim);
         return `<tr><td><span class="record-name">${h(claim.name)}</span>${claim.notes ? `<span class="record-meta">${h(claim.notes)}</span>` : ''}</td>
           <td class="secondary-cell">${formatDate(claim.date)}</td>
-          <td class="amount-cell"><span class="record-meta">${directionLabel(net)}</span>${formatMoney(Math.abs(net))}</td>
+          <td class="amount-cell"><span class="record-meta">${directionLabel(net, partyRoles(claim.settlement))}</span>${formatMoney(Math.abs(net))}</td>
           <td class="action-cell"><div class="actions">${action('open-case', '開啟', claim.id)}${action('delete-case', '刪除', claim.id, 'text-danger')}</div></td></tr>`;
       }).join('')}</tbody></table>`;
   document.querySelector('[data-action="export"]').disabled = !cases.length;
@@ -167,9 +202,6 @@ function fillForm(form, values) {
 
 function refreshDraft() {
   const draft = current().settlement;
-  for (const { role, side } of settlementParties(draft)) {
-    $(`party-${side}-heading`).textContent = `${side === 'a' ? '我方' : '對方'}（和解書${role}）`;
-  }
   const plan = draft.plan ? planDraft(draft) : null;
   const payment = plan ?? draft;
   const noPayment = payment.direction === 'none';
@@ -204,13 +236,15 @@ function refreshPlanItems(claim) {
     return;
   }
   const plan = planDraft(draft);
-  $('plan-items').innerHTML = claim.items.map((item) => {
+  const roles = partyRoles(draft);
+  const items = [...claim.items].sort((a, b) => roleOrder(a.group, roles) - roleOrder(b.group, roles));
+  $('plan-items').innerHTML = items.map((item) => {
     const { disposition, amount, details } = planItem(plan, item);
     const states = planDispositions(draft.plan, item.group);
     const disabled = disposition === 'reserved' ? ' disabled' : '';
     return `<div class="plan-item" data-item-id="${h(item.id)}" role="group" aria-labelledby="plan-item-${h(item.id)}">
-      <div class="plan-item-heading"><strong id="plan-item-${h(item.id)}">${h(item.name)}</strong>
-        <span class="record-meta">${GROUPS[item.group]} · 原始試算 ${formatDetail(itemAmount(item, claim))} 元</span></div>
+      <div class="plan-item-heading"><strong id="plan-item-${h(item.id)}">${h(partyText(item.name, roles))}</strong>
+        <span class="record-meta">${groupLabel(item.group, roles)} · 原始試算 ${formatMoney(itemAmount(item, claim))} 元</span></div>
       ${states.length === 1 ? '<p class="plan-reserved">保留另議</p>' : `
         <label>本次處理<select data-plan-field="disposition">${states.map((state) =>
           `<option value="${state}"${state === disposition ? ' selected' : ''}>${ITEM_DISPOSITIONS[state]}</option>`).join('')}</select></label>
@@ -270,12 +304,13 @@ function renderView() {
     : view === 'documents' ? (claim?.name ?? '') : '備份檔包含案件資料、計算細節與附件。';
   if (view === 'cases') refreshCases();
   if (!claim) return;
+  refreshRoleLabels(claim);
   if (view === 'calculator') {
     $('current-case').textContent = claim.name;
     $('current-date').textContent = `事故日期　${formatDate(claim.date)}`;
     fillForm(settings, claim);
+    settings.elements.ownRole.value = claim.settlement.ownRole;
     settings.elements.elapsed.max = claim.months;
-    range.value = claim.liability;
     refreshSummary();
     refreshItems();
   }
@@ -386,14 +421,19 @@ itemForm.addEventListener('submit', (event) => {
 });
 
 function handleSetting(input) {
-  if (input.type !== 'number') return;
   if (!input.validity.valid) {
     input.setAttribute('aria-invalid', 'true');
     return;
   }
   input.removeAttribute('aria-invalid');
   const claim = current();
-  claim[input.name] = input.valueAsNumber;
+  if (input.name === 'ownRole') {
+    claim.settlement.ownRole = input.value;
+    refreshRoleLabels(claim);
+  } else if (input.id === 'liability-a' || input.id === 'liability-b' || input === range) {
+    const first = input.id === 'liability-b' ? 100 - input.valueAsNumber : input.valueAsNumber;
+    claim.liability = claim.settlement.ownRole === 'b' ? first : 100 - first;
+  } else claim[input.name] = input.valueAsNumber;
   if (input.name === 'months') {
     const elapsed = settings.elements.elapsed;
     elapsed.max = claim.months;
@@ -402,36 +442,19 @@ function handleSetting(input) {
       elapsed.removeAttribute('aria-invalid');
     }
   }
-  if (input.name === 'liability') range.value = input.value;
   touch(claim);
   refreshSummary();
   refreshItems();
 }
 
-settings.addEventListener('input', ({ target }) => {
-  if (target.id === 'own-liability') {
-    if (!target.validity.valid) {
-      target.setAttribute('aria-invalid', 'true');
-      return;
-    }
-    target.removeAttribute('aria-invalid');
-    settings.elements.liability.value = 100 - target.valueAsNumber;
-    handleSetting(settings.elements.liability);
-    return;
-  }
-  handleSetting(target);
-});
+settings.addEventListener('input', ({ target }) => handleSetting(target));
 settings.addEventListener('submit', (event) => event.preventDefault());
 settings.addEventListener('focusout', ({ target }) => {
   if (target.getAttribute('aria-invalid') === 'true') {
     fillForm(settings, current());
-    $('own-liability').value = 100 - current().liability;
+    refreshLiability(current());
     target.removeAttribute('aria-invalid');
   }
-});
-range.addEventListener('input', () => {
-  settings.elements.liability.value = range.value;
-  handleSetting(settings.elements.liability);
 });
 
 draftForm.addEventListener('submit', (event) => event.preventDefault());
@@ -455,7 +478,8 @@ draftForm.addEventListener('input', ({ target }) => {
     Object.assign(destination, { amount: 0, method: '', paymentDate: '' });
     fillForm(draftForm, agreementFields(draft));
   }
-  if (target.name === 'plan') {
+  if (target.name === 'ownRole') refreshRoleLabels(claim);
+  if (target.name === 'plan' || target.name === 'ownRole') {
     fillForm(draftForm, agreementFields(draft));
     refreshPlanItems(claim);
   }
@@ -796,8 +820,6 @@ document.addEventListener('wheel', (event) => {
   if (before !== input.value) input.dispatchEvent(new Event('input', { bubbles: true }));
 }, { passive: false });
 
-$('group-filter').insertAdjacentHTML('beforeend', options(GROUPS));
-itemForm.elements.group.innerHTML = options(GROUPS);
 itemForm.elements.method.innerHTML = options(METHODS);
 draftForm.elements.insuranceTerms.insertAdjacentHTML('beforeend', options(INSURANCE_TERMS));
 for (const party of ['a', 'b']) {

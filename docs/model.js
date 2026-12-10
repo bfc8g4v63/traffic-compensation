@@ -1,10 +1,13 @@
 export const STORAGE_KEY = 'traffic-claim.public.tw.v2';
 export const BACKUP_VERSION = 3;
 export const GROUPS = {
-  own: '我方財物損害',
-  other: '對方財物損害',
-  injury: '我方人身損害',
+  own: '財物損害',
+  other: '財物損害',
+  injury: '人身損害',
 };
+export const groupSide = (group) => group === 'other' ? 'b' : 'a';
+export const groupLabel = (group, roles) => roles[groupSide(group)] + GROUPS[group];
+export const partyText = (text, roles) => text.replace(/我方|對方/g, (word) => roles[word === '我方' ? 'a' : 'b']);
 export const METHODS = {
   fixed: '固定金額',
   followup: '後續醫療費用',
@@ -38,7 +41,13 @@ export const SCOPES = {
     reserved: '本和解之效力以本書明列的民事賠償項目及範圍為限。其餘保留項目依本書所載約定。',
   },
 };
-export const DIRECTIONS = { 'b-to-a': '對方給付我方', 'a-to-b': '我方給付對方', none: '雙方無須另行給付' };
+export const DIRECTIONS = { 'b-to-a': ['b', 'a'], 'a-to-b': ['a', 'b'], none: [] };
+export function paymentDirection(direction, roles) {
+  if (!direction) return '';
+  if (direction === 'none') return '雙方無須另行給付';
+  const [payer, recipient] = DIRECTIONS[direction];
+  return `${roles[payer]}給付${roles[recipient]}`;
+}
 export const INSURANCE_TERMS = {
   included: '和解金額包含強制汽車責任保險給付',
   separate: '強制汽車責任保險給付另計',
@@ -87,12 +96,19 @@ export function agreementFields(draft) {
   return { ...draft, ...payment };
 }
 
-// Draft fields and payment directions use a for 我方 and b for 對方.
-export function settlementParties({ ownRole }) {
+// Keep the stored sides independent of the displayed contract roles for existing backups.
+export const partyRoles = ({ ownRole }) => ownRole === 'b' ? { a: '乙方', b: '甲方' } : { a: '甲方', b: '乙方' };
+export function settlementParties(draft) {
+  const { ownRole } = draft;
   return [
     { role: '甲方', side: ownRole === 'b' ? 'b' : 'a' },
     { role: '乙方', side: ownRole === 'b' ? 'a' : 'b' },
   ];
+}
+
+export function liabilityByRole(claim) {
+  const first = claim.settlement.ownRole === 'b' ? claim.liability : 100 - claim.liability;
+  return { first, second: 100 - first };
 }
 
 export function blankSettlement() {
@@ -115,8 +131,8 @@ export function itemAmount(item, claim) {
 
 export function itemBasis(item, claim) {
   switch (item.method) {
-    case 'followup': return `每次 ${formatDetail(item.cost)} 元 × 每月 ${item.visits} 次 × ${Math.max(0, claim.months - claim.elapsed)} 個月`;
-    case 'dayLoss': return `每日實際損失 ${formatDetail(item.dayAmount)} 元 × ${formatDetail(item.days)} 天`;
+    case 'followup': return `每次 ${formatMoney(item.cost)} 元 × 每月 ${item.visits} 次 × ${Math.max(0, claim.months - claim.elapsed)} 個月`;
+    case 'dayLoss': return `每日實際損失 ${formatMoney(item.dayAmount)} 元 × ${formatDetail(item.days)} 天`;
     case 'income': return '依填報的工作收入損失總額';
     default: return '固定金額';
   }
@@ -132,12 +148,14 @@ export function calculate(claim) {
   const injuryBeforeInsurance = groups.injury * liability;
   const insuranceApplied = Math.min(claim.insurance, injuryBeforeInsurance);
   const injuryReceivable = injuryBeforeInsurance - insuranceApplied;
-  const propertyNet = ownPropertyReceivable - otherPropertyPayable;
+  const payableToClaimant = roundDollar(ownPropertyReceivable + injuryReceivable);
+  const payableToOther = roundDollar(otherPropertyPayable);
+  const propertyNet = roundDollar(ownPropertyReceivable) - payableToOther;
   return {
     groups, ownLiability, ownPropertyReceivable, otherPropertyPayable, propertyNet,
     injuryBeforeInsurance, insuranceApplied, injuryReceivable,
     original: groups.own + groups.injury,
-    net: propertyNet + injuryReceivable,
+    payableToClaimant, payableToOther, net: payableToClaimant - payableToOther,
   };
 }
 

@@ -1,39 +1,43 @@
-import { agreementFields, calculate, DIRECTIONS, formatDate, formatDetail, formatMoney, GROUPS, isIncomeLoss, INSURANCE_TERMS, itemAmount, itemBasis, ITEM_DISPOSITIONS, PARTY_FIELDS, planDraft, planItem, roundDollar, SCOPES, settlementParties } from './model.js';
+import { agreementFields, calculate, formatDate, formatMoney, groupLabel, groupSide, isIncomeLoss, INSURANCE_TERMS, itemAmount, itemBasis, ITEM_DISPOSITIONS, liabilityByRole, PARTY_FIELDS, partyRoles, partyText, paymentDirection, planDraft, planItem, SCOPES, settlementParties } from './model.js';
 
 export const escapeHtml = (input) => String(input ?? '').replace(/[&<>"']/g, (character) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[character]);
 
-export function directionLabel(net, label = '預估淨') {
-  const rounded = roundDollar(net);
-  if (!rounded) return label + '額';
-  return label + (rounded < 0 ? '付款' : '收款');
+export function directionLabel(net, roles) {
+  return paymentDirection(net === 0 ? 'none' : net < 0 ? 'a-to-b' : 'b-to-a', roles);
 }
 
-export function breakdown(result, scope = 'civil') {
+function reciprocalPayments(result, roles) {
+  const payments = [
+    [`${roles.a}給付${roles.b}`, result.payableToOther],
+    [`${roles.b}給付${roles.a}`, result.payableToClaimant],
+  ];
+  return roles.a === '甲方' ? payments : payments.reverse();
+}
+
+export function breakdown(result, roles) {
   const vehicle = [
-    [`對方應賠我方財損（${formatDetail(result.groups.own)} × ${100 - result.ownLiability}%）`, result.ownPropertyReceivable],
-    [`我方應賠對方財損（${formatDetail(result.groups.other)} × ${result.ownLiability}%）`, result.otherPropertyPayable],
-    [directionLabel(result.propertyNet, '財損抵銷後淨'), Math.abs(result.propertyNet), true],
+    [`${roles.a}給付${roles.b}財損（${formatMoney(result.groups.other)} × ${result.ownLiability}%）`, result.otherPropertyPayable],
+    [`${roles.b}給付${roles.a}財損（${formatMoney(result.groups.own)} × ${100 - result.ownLiability}%）`, result.ownPropertyReceivable],
   ];
+  if (roles.a === '乙方') vehicle.reverse();
   const injury = [
-    ['人身損害原始金額', result.groups.injury],
-    [`按肇責計算後人傷賠償（${formatDetail(result.groups.injury)} × ${100 - result.ownLiability}%）`, result.injuryBeforeInsurance],
-    ['實際抵扣強制險給付', result.insuranceApplied],
-    ['抵扣後人傷賠償', result.injuryReceivable, true],
+    [`${roles.a}人身損害原始金額`, result.groups.injury],
+    [`${roles.b}給付${roles.a}人傷（${formatMoney(result.groups.injury)} × ${100 - result.ownLiability}%）`, result.injuryBeforeInsurance],
+    [`${roles.a}人傷抵扣強制險`, result.insuranceApplied],
   ];
-  if (scope === 'property') return vehicle;
-  if (scope === 'injury') return injury;
-  return [['原始求償總額', result.original], ...vehicle, ...injury];
+  return [...vehicle, ...injury, ...reciprocalPayments(result, roles).map(([label, amount]) => [`${label}小計`, amount, true])];
 }
 
 function reportHeader(title, subtitle) {
   return `<header class="paper-header"><h2>${title}</h2><p class="report-subheading">${subtitle}</p></header>`;
 }
 
-function itemTable(claim, scope, { includeEvidence = true, showTotals = false } = {}) {
-  const items = claim.items.filter((item) => scope === 'civil' || (scope === 'injury' ? item.group === 'injury' : item.group !== 'injury'));
+function itemTable(claim, { includeEvidence = true, showSubtotals = false } = {}) {
+  const { items } = claim;
   if (!items.length) return '<p>尚無損害項目。</p>';
+  const roles = partyRoles(claim.settlement);
   const rows = [];
   let hasIncome = false;
   let incomeTotal = 0;
@@ -42,54 +46,59 @@ function itemTable(claim, scope, { includeEvidence = true, showTotals = false } 
       hasIncome = true;
       incomeTotal += itemAmount(item, claim);
     } else {
-      const basis = itemBasis(item, claim) + (includeEvidence && item.evidence ? `\n${item.evidence}` : '');
-      rows.push([item.group, item.name, basis, itemAmount(item, claim)]);
+      const basis = itemBasis(item, claim) + (includeEvidence && item.evidence ? `\n${partyText(item.evidence, roles)}` : '');
+      rows.push([item.group, partyText(item.name, roles), basis, itemAmount(item, claim)]);
     }
   }
   if (hasIncome) rows.push(['injury', '工作收入損失合計', '依當事人填報金額', incomeTotal]);
-  const totals = showTotals ? itemTotals(rows) : '';
+  rows.sort(([a], [b]) => Number(roles[groupSide(a)] === '乙方') - Number(roles[groupSide(b)] === '乙方'));
+  const totals = showSubtotals ? itemSubtotals(claim) : '';
   return `<table aria-label="損害明細">
     <colgroup><col style="width:18%"><col style="width:24%"><col style="width:40%"><col style="width:18%"></colgroup>
     <thead><tr><th scope="col">類別</th><th scope="col">項目</th><th scope="col">${includeEvidence ? '計算依據與佐證' : '計算依據'}</th><th scope="col" class="paper-num">金額（元）</th></tr></thead>
     <tbody>${rows.map(([group, name, basis, amount]) =>
-      `<tr><td>${GROUPS[group]}</td><td>${escapeHtml(name)}</td><td><p>${escapeHtml(basis)}</p></td><td class="paper-num">${formatDetail(amount)}</td></tr>`).join('')}</tbody>
+      `<tr><td>${groupLabel(group, roles)}</td><td>${escapeHtml(name)}</td><td><p>${escapeHtml(basis)}</p></td><td class="paper-num">${formatMoney(amount)}</td></tr>`).join('')}</tbody>
     ${totals}</table>`;
 }
 
-function itemTotals(rows) {
-  let own = 0;
-  let other = 0;
-  for (const [group, , , amount] of rows) {
-    if (group === 'other') other += amount;
-    else own += amount;
-  }
-  const bothSides = rows.some(([group]) => group === 'other') && rows.some(([group]) => group !== 'other');
-  const subtotal = (label, amount) =>
-    `<tr><th scope="row" colspan="3">${label}</th><td class="paper-num">${formatDetail(amount)}</td></tr>`;
-  return `<tfoot>
-    ${bothSides ? subtotal('我方所列損害小計', own) + subtotal('對方所列損害小計', other) : ''}
-    <tr class="result-total"><th scope="row" colspan="3">所列項目試算總計</th><td class="paper-num">${formatDetail(own + other)}</td></tr>
-  </tfoot>`;
+function itemSubtotals(claim) {
+  const { groups } = calculate(claim);
+  const amounts = { a: groups.own + groups.injury, b: groups.other };
+  const sides = new Set(claim.items.map(({ group }) => groupSide(group)));
+  return `<tfoot>${settlementParties(claim.settlement).filter(({ side }) => sides.has(side)).map(({ role, side }) =>
+    totalRow(`${role}所列損害小計`, formatMoney(amounts[side]), 3, false)).join('')}</tfoot>`;
 }
 
-function resultTable(result, scope) {
-  const lines = breakdown(result, scope);
-  if (scope === 'civil') lines.push([directionLabel(result.net), Math.abs(result.net), true]);
-  return `<table aria-label="賠償試算結果"><colgroup><col style="width:72%"><col style="width:28%"></colgroup>
-    <tbody>${lines.map(([label, number, emphasized]) => `<tr${emphasized ? ' class="result-total"' : ''}><th scope="row">${label}</th><td class="paper-num">${formatMoney(number)}</td></tr>`).join('')}</tbody></table>`;
+function totalRow(label, amount, columns, emphasis = true) {
+  return `<tr${emphasis ? ' class="result-total"' : ''}><th scope="row" colspan="${columns}">${label}</th><td class="paper-num">${amount}</td></tr>`;
 }
+
+function resultTable(result, roles, compact = false) {
+  const lines = compact ? reciprocalPayments(result, roles) : breakdown(result, roles);
+  return `<table aria-label="賠償試算結果"><colgroup><col style="width:72%"><col style="width:28%"></colgroup>
+    <tbody>${lines.map(([label, number, emphasized]) => totalRow(label, formatMoney(number), 1, emphasized ?? false)).join('')}</tbody>
+    <tfoot>${totalRow(`抵銷後淨給付　${directionLabel(result.net, roles)}`, formatMoney(Math.abs(result.net)), 1)}</tfoot></table>`;
+}
+
+function liabilityText(claim) {
+  const { first, second } = liabilityByRole(claim);
+  return `甲方 ${first}%／乙方 ${second}%`;
+}
+
+const roundingNote = '金額四捨五入至元。雙向給付分別取整後計算抵銷淨額。';
 
 function calculation(claim, { files, includeExtras }) {
   const result = calculate(claim);
+  const roles = partyRoles(claim.settlement);
   const fileList = files.length ? `<h3>佐證附件清單</h3><ol class="attachment-index">${files.map((file) => `<li>${escapeHtml(file.name)}</li>`).join('')}</ol>` : '';
   return `${reportHeader('交通事故損害賠償試算表', escapeHtml(claim.name))}
-    <div class="report-meta"><p>事故日期　${formatDate(claim.date)}</p><p>肇事責任　我方 ${result.ownLiability}%／對方 ${claim.liability}%</p>
+    <div class="report-meta"><p>事故日期　${formatDate(claim.date)}</p><p>肇事責任試算　${liabilityText(claim)}</p>
     <p>治療期間　共 ${claim.months} 個月、已納入 ${claim.elapsed} 個月</p>
-    <p>填報強制險抵扣金額　${formatDetail(claim.insurance)} 元</p></div>
-    <h3>一、損害明細</h3>${itemTable(claim, 'civil')}
-    <section class="result-section"><h3>二、賠償試算結果（新臺幣元）</h3>${resultTable(result, 'civil')}
-    <p class="report-note">財損淨額依雙方同意抵銷之情境計算。人傷先依肇責計算，再抵扣強制險給付，最低為零。明細顯示至小數第二位，合計由未取整金額四捨五入至元。</p></section>
-    ${includeExtras && claim.notes ? `<h3>案件備註</h3><p>${escapeHtml(claim.notes)}</p>` : ''}${includeExtras ? fileList : ''}`;
+    <p>填報強制險抵扣金額　${formatMoney(claim.insurance)} 元</p></div>
+    <h3>一、損害明細</h3>${itemTable(claim, { showSubtotals: true })}
+    <section class="result-section"><h3>二、賠償試算結果（新臺幣元）</h3>${resultTable(result, roles)}
+    <p class="report-note">${roundingNote} 人傷按肇責計算後扣除填報的強制險給付，最低為零。</p></section>
+    ${includeExtras && claim.notes ? `<h3>案件備註</h3><p>${escapeHtml(partyText(claim.notes, roles))}</p>` : ''}${includeExtras ? fileList : ''}`;
 }
 
 const field = (value) => value ? escapeHtml(value) : '＿＿＿＿＿＿';
@@ -102,63 +111,85 @@ function partyTable(draft, parties) {
     <tbody>${fields.map(([key, label]) => `<tr><th scope="row">${label}</th>${parties.map(({ side }) => `<td>${field(draft[side + key])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }
 
-function paymentDirection(direction, parties) {
-  if (!direction || direction === 'none') return DIRECTIONS[direction];
-  const [payer, recipient] = direction.split('-to-');
-  const roleFor = (side) => parties.find((party) => party.side === side).role;
-  return `${roleFor(payer)}給付${roleFor(recipient)}`;
+function settlementAnnex(claim, items, draft, legacy = false) {
+  const selected = new Set(items.map(({ id }) => id));
+  const allInjurySelected = claim.items.every((item) => item.group !== 'injury' || selected.has(item.id));
+  const insurance = allInjurySelected && draft.insuranceTerms !== 'separate' ? claim.insurance : 0;
+  const scopedClaim = { ...claim, items, insurance };
+  const result = calculate(scopedClaim);
+  const note = result.insuranceApplied > 0 ? ` 人傷已抵扣填報的強制險給付 ${formatMoney(result.insuranceApplied)} 元。`
+    : claim.insurance > 0 && items.some(({ group }) => group === 'injury') && !insurance ? ' 本附件所列人傷的強制險給付另行核對。' : '';
+  return `<section class="report-annex">
+      ${reportHeader(legacy ? '附件　和解範圍試算明細' : '附件　所列項目試算參考', '約定給付與結清範圍依和解書正文。')}
+      ${itemTable(scopedClaim, { includeEvidence: legacy, showSubtotals: true })}
+      <section class="result-section"><h3>肇責分攤與抵銷試算（新臺幣元）</h3>
+      <p>肇責比例試算　${liabilityText(claim)}</p>
+      ${resultTable(result, partyRoles(draft), !legacy || draft.scope !== 'civil')}
+      <p class="report-note">${roundingNote}${note}</p></section>
+    </section>`;
+}
+
+function agreedTotals(included, plan, roles) {
+  const entered = included.filter((item) => planItem(plan, item).amount !== '');
+  const net = entered.reduce((sum, item) => sum + planItem(plan, item).amount * (groupSide(item.group) === 'a' ? 1 : -1), 0);
+  const totalText = plan.amount === '' ? '待約定' : formatMoney(plan.amount);
+  const direction = plan.amount === '' || !plan.direction ? '' : `　${paymentDirection(plan.direction, roles)}`;
+  const enteredLabel = entered.length < included.length ? '已填項目抵銷小計' : '逐項約定抵銷合計';
+  return `<tfoot>
+    ${entered.length ? totalRow(`${enteredLabel}　${directionLabel(net, roles)}`, formatMoney(Math.abs(net)), 2, entered.length === included.length && plan.amount === '') : ''}
+    ${totalRow(`本次約定給付總額${direction}`, totalText, 2)}
+    </tfoot>`;
 }
 
 function settlementPlan(claim) {
   const draft = claim.settlement;
+  const roles = partyRoles(draft);
   const plan = planDraft(draft);
-  const included = claim.items.filter((item) => planItem(plan, item).disposition !== 'reserved');
+  const included = settlementParties(draft).flatMap(({ side }) =>
+    claim.items.filter((item) => groupSide(item.group) === side && planItem(plan, item).disposition !== 'reserved'));
   const advances = included.filter((item) => planItem(plan, item).disposition === 'advance');
   const full = draft.plan === 'full' && included.length > 0 && included.length === claim.items.length;
   const title = full ? '交通事故民事和解書'
     : draft.plan === 'vehicle' ? SCOPES.property.title
       : advances.length ? '交通事故部分和解及先行給付協議書' : '交通事故部分和解書';
-  const publicName = (item) => isIncomeLoss(item) ? '工作收入損失' : item.name;
+  const publicName = (item) => isIncomeLoss(item) ? '工作收入損失' : partyText(item.name, roles);
   const reserved = new Set(claim.items.filter((item) => planItem(plan, item).disposition === 'reserved').map(publicName));
   const amountLabel = ({ amount, disposition }) => amount !== '' ? formatMoney(amount)
     : disposition === 'settled' && plan.amount !== '' ? '併入約定總額' : '待約定';
-  const table = included.length ? `<table aria-label="本次和解與給付明細">
+  const table = `<table aria-label="本次和解與給付明細">
       <colgroup><col style="width:58%"><col style="width:18%"><col style="width:24%"></colgroup>
       <thead><tr><th scope="col">類別、項目及範圍</th><th scope="col">處理方式</th><th scope="col" class="paper-num">約定金額（元）</th></tr></thead>
-      <tbody>${included.map((item) => {
+      <tbody>${included.length ? included.map((item) => {
         const entry = planItem(plan, item);
-        return `<tr><td><p>${GROUPS[item.group]}　${escapeHtml(publicName(item))}${entry.details ? `\n${escapeHtml(entry.details)}` : ''}</p></td>
+        return `<tr><td><p>${groupLabel(item.group, roles)}　${escapeHtml(publicName(item))}${entry.details ? `\n${escapeHtml(partyText(entry.details, roles))}` : ''}</p></td>
           <td>${ITEM_DISPOSITIONS[entry.disposition]}</td><td class="paper-num">${amountLabel(entry)}</td></tr>`;
-      }).join('')}</tbody></table>` : '<p>本次處理項目　＿＿＿＿＿＿</p>';
+      }).join('') : '<tr><td colspan="3">本次處理項目　＿＿＿＿＿＿</td></tr>'}</tbody>
+      ${agreedTotals(included, plan, roles)}</table>`;
+  const reservation = full ? '雙方就上表所列損害達成民事和解。其餘約定依本書所載。'
+    : advances.length ? '先行給付之款項列入日後結算。未列為「本次結清」的損害、先行給付後的差額及後續損害，均保留請求權。'
+      : '未列為「本次結清」的財物及人身損害，其請求權均予保留，得另行協商。';
   const coverage = `<p>本次結清及先行給付的範圍，以本書逐項記載為準。</p>${table}
-      ${advances.length ? '<p>先行給付之款項列入日後結算。相關差額與後續損害之請求權，均予保留。</p>' : ''}
-      ${full ? '<p>雙方就上表所列損害達成民事和解。其餘約定依本書所載。</p>'
-        : '<p>未列為「本次結清」的財物及人身損害，其請求權均予保留，得另行協商。</p>'}
+      <p>${reservation}</p>
       ${reserved.size ? `<p>已列明的保留項目　${[...reserved].map(escapeHtml).join('、')}</p>` : ''}`;
-  const annex = draft.attachSchedule && included.length ? `<section class="report-annex">
-      ${reportHeader('附件　所列項目試算參考', '依所列損害的原始金額加總。實際給付與結清範圍依和解書正文。')}
-      ${itemTable({ ...claim, items: included }, 'civil', { includeEvidence: false, showTotals: true })}
-    </section>` : '';
+  const annex = draft.attachSchedule && included.length ? settlementAnnex(claim, included, agreementFields(draft)) : '';
   return { title, coverage, annex };
 }
 
 function settlement(claim) {
   const draft = agreementFields(claim.settlement);
+  const roles = partyRoles(draft);
   const parties = settlementParties(draft);
   const scope = SCOPES[draft.scope];
   const plan = draft.plan ? settlementPlan(claim) : null;
   const amount = draft.amount === '' ? '＿＿＿＿＿＿' : formatMoney(draft.amount);
   const date = (value) => value ? `西元 ${formatDate(value)}` : '西元＿＿年＿＿月＿＿日';
-  const payment = draft.direction === 'none' ? `<p>${DIRECTIONS.none}。</p>` : `
-      <p>付款方向　${field(paymentDirection(draft.direction, parties))}　　約定金額　新臺幣 ${amount} 元整</p>
+  const payment = draft.direction === 'none' ? `<p>${paymentDirection(draft.direction, roles)}。</p>` : `
+      <p>付款方向　${field(paymentDirection(draft.direction, roles))}　　約定金額　新臺幣 ${amount} 元整</p>
       <p>給付方式　${field(draft.method)}　　給付期限　${date(draft.paymentDate)}</p>
-      ${draft.paymentDetails || draft.method.includes('分期') ? `<p>匯款及分期細節　${field(draft.paymentDetails)}</p>` : ''}`;
-  const annex = !plan && draft.attachSchedule ? `<section class="report-annex">
-      ${reportHeader('附件　和解範圍試算明細', '約定金額及結清範圍依和解書正文')}
-      ${itemTable(claim, draft.scope)}
-      <h3>範圍內試算結果（新臺幣元）</h3>${resultTable(calculate(claim), draft.scope)}
-      <p class="report-note">依我方 ${100 - claim.liability}%、對方 ${claim.liability}% 之肇責條件試算。合計由未取整金額四捨五入至元。</p>
-    </section>` : '';
+      ${draft.paymentDetails || draft.method.includes('分期') ? `<p class="payment-details">匯款及分期細節　${field(partyText(draft.paymentDetails, roles))}</p>` : ''}`;
+  const annex = !plan && draft.attachSchedule
+    ? settlementAnnex(claim, claim.items.filter((item) =>
+      draft.scope === 'civil' || (draft.scope === 'injury' ? item.group === 'injury' : item.group !== 'injury')), draft, true) : '';
   return `${reportHeader(plan?.title ?? scope.title, '和解書稿')}
     <h3>一、立和解書人</h3>${partyTable(draft, parties)}
     <h3>二、事故事實</h3>
@@ -167,18 +198,19 @@ function settlement(claim) {
       <p>事故地點　${field(draft.accidentPlace)}</p>
       ${draft.handlingRef ? `<p>處理機關及案號　${field(draft.handlingRef)}</p>` : ''}
     </div>
-    <p>事實及經過　${field(draft.facts)}</p>
+    <p>事實及經過　${field(partyText(draft.facts, roles))}</p>
     <div class="paper-terms${plan ? ' planned-terms' : ''}">
       <h3>三、和解範圍與保留權利</h3>
       ${plan?.coverage ?? `<p>${scope.covered} ${scope.reserved}</p>
-      <p>納入和解的項目　${field(draft.scopeItems)}</p>`}
+      <p>納入和解的項目　${field(partyText(draft.scopeItems, roles))}</p>
+      <p>本次約定給付總額　${draft.amount === '' ? '待約定' : `新臺幣 ${amount} 元`}</p>`}
       <h3>四、給付及保險約定</h3>
-      ${payment}
-      <p>強制險給付約定　${field(INSURANCE_TERMS[draft.insuranceTerms])}</p>
+      <div class="paper-payment">${payment}
+      <p>強制險給付約定　${field(INSURANCE_TERMS[draft.insuranceTerms])}</p></div>
       <h3>五、履行及其他約定</h3>
       <p>${plan ? '本書所列義務履行完畢後，雙方就明列為「本次結清」的項目結清。'
         : '本書所列義務履行完畢後，雙方就約定範圍結清。'}刑事告訴、保險請求及第三人權利依相關法令辦理。</p>
-      <p>保留事項及其他約定　${field(draft.terms)}</p><p>本書一式兩份，由雙方各執一份。</p>
+      <p>保留事項及其他約定　${field(partyText(draft.terms, roles))}</p><p>本書一式兩份，由雙方各執一份。</p>
     </div>
     <div class="signature-grid">
       ${parties.map(({ role, side }) => `<section><h3>${role}簽名或蓋章</h3><p>${field(draft[side + 'Name'])}　簽章　＿＿＿＿</p>

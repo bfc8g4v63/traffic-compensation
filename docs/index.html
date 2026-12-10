@@ -40,13 +40,14 @@
             <h3 class="case-name" id="current-case"></h3>
             <p class="case-date" id="current-date"></p>
             <form id="settings-form" class="settings-form">
+              <label class="role-control">主要求償人稱謂<select name="ownRole"><option value="a">甲方</option><option value="b">乙方</option></select></label>
               <div class="liability-box">
-                <label for="liability">對方肇事責任（%）</label>
-                <input id="liability" name="liability" type="number" min="0" max="100" step="1" required>
-                <input id="liability-range" type="range" min="0" max="100" step="1" aria-label="調整對方肇事責任">
+                <label for="liability-a">甲方肇事責任（%）</label>
+                <input id="liability-a" type="number" min="0" max="100" step="1" required>
+                <input id="liability-range" type="range" min="0" max="100" step="1" aria-label="調整甲方肇事責任">
                 <div class="range-labels" aria-hidden="true"><span>0%</span><span>50%</span><span>100%</span></div>
-                <label for="own-liability">我方肇事責任（%）</label>
-                <input id="own-liability" type="number" min="0" max="100" step="1" required>
+                <label for="liability-b">乙方肇事責任（%）</label>
+                <input id="liability-b" type="number" min="0" max="100" step="1" required>
                 <p class="help">雙方比例合計 100%，每次可調整 1%。修改任一方即自動更新另一方及抵銷後總額。</p>
               </div>
               <div class="form-grid">
@@ -57,7 +58,7 @@
             </form>
           </section>
           <section class="card results" aria-labelledby="result-title">
-            <div class="result-heading"><h2 id="result-title">試算結果</h2><p id="net-label">預估淨收款</p><p class="net-value"><span>NT$</span><strong id="net-amount">0</strong></p></div>
+            <div class="result-heading"><h2 id="result-title">試算結果</h2><p id="net-label">抵銷後淨給付</p><p class="net-value"><span>NT$</span><strong id="net-amount">0</strong></p></div>
             <dl class="result-breakdown" id="result-breakdown"></dl>
             <p class="result-note">淨額以雙方同意抵銷為前提。試算金額依填列條件計算。</p>
           </section>
@@ -74,7 +75,7 @@
         <details class="calculation-notes">
           <summary>計算方式與法規</summary>
           <p>後續醫療費用為每次費用 × 每月次數 × 尚未納入支出的月份。工作收入損失可直接填入實際損失總額，也可用每日實際損失 × 日數估算。報表僅列工作收入損失合計。</p>
-          <p>雙方財物損害各依應負比例計算後相互抵銷。我方人身損害先按對方肇責計算，再扣除填報的強制險給付，最低為零。明細最多顯示至小數第二位，合計以未取整金額計算後四捨五入至元。</p>
+          <p>各自依肇責比例計算應給付金額。人身損害賠償扣除填報的強制險給付，最低為零。金額以原始數值計算並顯示至元，雙向給付分別四捨五入後計算抵銷淨額。</p>
           <p><a href="https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=B0000001&amp;flno=217" target="_blank" rel="noopener noreferrer">民法第 217 條</a> · <a href="https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=G0390060&amp;flno=32" target="_blank" rel="noopener noreferrer">強制汽車責任保險法第 32 條</a></p>
         </details>
       </div>
@@ -100,12 +101,12 @@
             <fieldset>
               <legend>當事人</legend>
               <div class="party-settings">
-                <label>和解書中的我方稱謂<select name="ownRole"><option value="a">甲方</option><option value="b">乙方</option></select></label>
-                <p class="help">警方資料所載代號另填，例如 A、B、01 或 02。</p>
+                <label>主要求償人稱謂<select name="ownRole"><option value="a">甲方</option><option value="b">乙方</option></select></label>
+                <p class="help">此設定用於案件、肇責與和解書。警方資料所載代號另填，例如 A、B、01 或 02。</p>
               </div>
               <div class="party-grid">
-                <section id="party-a" class="party-fields" aria-labelledby="party-a-heading"><h3 id="party-a-heading">我方</h3></section>
-                <section id="party-b" class="party-fields" aria-labelledby="party-b-heading"><h3 id="party-b-heading">對方</h3></section>
+                <section id="party-a" class="party-fields" aria-labelledby="party-a-heading"><h3 id="party-a-heading">甲方</h3></section>
+                <section id="party-b" class="party-fields" aria-labelledby="party-b-heading"><h3 id="party-b-heading">乙方</h3></section>
               </div>
             </fieldset>
             <fieldset>
@@ -132,7 +133,7 @@
             <fieldset>
               <legend>給付及其他約定</legend>
               <div class="form-grid">
-                <label>付款方向<select name="direction" data-plan-payment><option value="">留白待填</option><option value="b-to-a">對方給付我方</option><option value="a-to-b">我方給付對方</option><option value="none">雙方無須另行給付</option></select></label>
+                <label>付款方向<select name="direction" data-plan-payment><option value="">留白待填</option><option value="a-to-b">甲方給付乙方</option><option value="b-to-a">乙方給付甲方</option><option value="none">雙方無須另行給付</option></select></label>
                 <label>約定和解金額（元）<input name="amount" data-plan-payment type="number" min="0" max="999999999999" step="1" placeholder="留白待填" aria-describedby="agreed-amount-note"></label>
                 <p class="help span-all" id="agreed-amount-note" hidden>填寫雙方就本次範本約定的實付總額。若有抵銷、保險給付或分期，請在下方約定欄註明。</p>
                 <label>給付方式<select name="method" data-plan-payment><option value="">留白待填</option><option>匯款</option><option>現金</option><option>支票</option><option>分期給付（另列約定）</option><option>依其他約定</option></select></label>
@@ -154,6 +155,7 @@
         <section class="card"><h2>Google 雲端硬碟</h2>
           <div class="actions"><button class="button" id="drive-connect">連接 Google 帳號</button><button class="button" id="drive-open" disabled>開啟最新雲端案件</button><button class="button" id="drive-save" disabled>同步此裝置的案件與附件</button></div>
           <p id="drive-status" role="status">連接後可開啟雲端案件，或將此裝置的案件同步到雲端。</p>
+          <p class="help">同步備份存於應用程式專用資料區，請從本站開啟。需要可見的備份檔時，可用下方「匯出備份」下載 JSON。</p>
         </section>
         <section class="card case-list">
           <div class="card-heading"><h2>案件清單</h2><div class="actions"><button type="button" class="button" data-action="import">匯入備份</button><button type="button" class="button" data-action="export">匯出備份</button></div></div>

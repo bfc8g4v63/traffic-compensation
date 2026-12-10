@@ -163,14 +163,14 @@ test('案件、明細、日期滾輪、附件與備份可在瀏覽器操作', as
   try {
     assert.equal(await page.locator('#net-amount').textContent(), '0');
     assert.equal(await page.locator('input[name="salary"]').count(), 0);
-    const liability = page.getByRole('spinbutton', { name: '對方肇事責任' });
+    const liability = page.getByRole('spinbutton', { name: '甲方肇事責任' });
     await liability.fill('90');
-    assert.equal(await page.locator('#own-liability').inputValue(), '10');
-    await page.locator('#own-liability').fill('27');
+    assert.equal(await page.locator('#liability-b').inputValue(), '10');
+    await page.locator('#liability-b').fill('27');
     assert.equal(await liability.inputValue(), '73');
     assert.equal(await page.locator('#liability-range').inputValue(), '73');
     await page.reload();
-    assert.equal(await page.locator('#own-liability').inputValue(), '27');
+    assert.equal(await page.locator('#liability-b').inputValue(), '27');
     assert.equal(await liability.inputValue(), '73');
     await liability.fill('90');
     assert.equal(await page.locator('#net-amount').textContent(), '0');
@@ -211,10 +211,10 @@ test('案件、明細、日期滾輪、附件與備份可在瀏覽器操作', as
     await page.getByLabel('處理機關及案號').fill('測試分局／測試案件 01');
     await page.locator('#party-a [name="aName"]').fill('我方測試姓名');
     await page.locator('#party-b [name="bName"]').fill('對方測試姓名');
-    await page.getByRole('region', { name: '我方（和解書甲方）', exact: true }).getByLabel('警方資料當事人代號').fill('B');
+    await page.getByRole('region', { name: '甲方', exact: true }).getByLabel('警方資料當事人代號').fill('B');
     await page.locator('#party-b [name="bPoliceRef"]').fill('A');
-    await page.getByLabel('和解書中的我方稱謂').selectOption('b');
-    await page.getByRole('heading', { name: '我方（和解書乙方）' }).waitFor();
+    await page.locator('#settlement-form').getByLabel('主要求償人稱謂').selectOption('b');
+    await page.getByRole('heading', { name: '乙方', exact: true }).waitFor();
     assert.equal(await page.locator('#party-a [name="aName"]').inputValue(), '我方測試姓名');
     await page.getByLabel('付款方向').selectOption('b-to-a');
     await page.getByLabel('約定和解金額').fill('2000');
@@ -256,7 +256,7 @@ test('案件、明細、日期滾輪、附件與備份可在瀏覽器操作', as
       await other.page.getByRole('button', { name: '確認刪除' }).click();
       assert.equal(await other.page.locator('#net-amount').textContent(), '0');
       await other.page.getByRole('button', { name: '佐證與和解' }).click();
-      await other.page.getByRole('heading', { name: '我方（和解書乙方）' }).waitFor();
+      await other.page.getByRole('heading', { name: '乙方', exact: true }).waitFor();
       assert.equal(await other.page.locator('#party-a [name="aPoliceRef"]').inputValue(), 'B');
       await other.page.getByRole('button', { name: '刪除', exact: true }).click();
       await other.page.getByRole('button', { name: '確認刪除' }).click();
@@ -296,7 +296,7 @@ test('公用版可輸入兩種工作收入損失，A4 僅列合計', async () =>
     await page.getByRole('button', { name: 'A4 報表' }).click();
     const report = page.locator('#report-preview');
     await report.getByText('工作收入損失合計').waitFor();
-    assert.match(await report.innerText(), /工作收入損失合計\s+依當事人填報金額\s+3,462\.5/);
+    assert.match(await report.innerText(), /工作收入損失合計\s+依當事人填報金額\s+3,463/);
     assert.doesNotMatch(await report.innerText(), /需隱藏|825|2,062\.5|1,400/);
   } finally {
     await context.close();
@@ -309,7 +309,7 @@ test('報表兩種方向與車損部分和解書可輸出為 PDF，明細可跨�
     const path = (file) => join(process.cwd(), 'test-results', file);
     await seedCase(page, testCase());
     await page.getByRole('button', { name: '佐證與和解' }).click();
-    await page.getByLabel('和解書中的我方稱謂').selectOption('b');
+    await page.locator('#settlement-form').getByLabel('主要求償人稱謂').selectOption('b');
     await page.locator('#party-a [name="aPoliceRef"]').fill('B');
     await page.locator('#party-b [name="bPoliceRef"]').fill('A');
     await page.getByLabel('納入和解的項目').fill('本次事故車輛修復費用');
@@ -395,12 +395,13 @@ test('和解範本各自保存選定項目與付款，單案可輸出兩種 A4 �
     const preview = page.locator('#report-preview');
     const table = preview.getByRole('table', { name: '本次和解與給付明細' });
     assert.match(await table.innerText(), /醫療支出[\s\S]*先行給付[\s\S]*800/);
-    assert.doesNotMatch(await table.innerText(), /其他財物損失|對方財物修理/);
+    assert.doesNotMatch(await table.innerText(), /其他財物損失|乙方財物修理/);
     assert.match(await preview.innerText(), /款項列入日後結算[\s\S]*已列明的保留項目[\s\S]*其他財物損失[\s\S]*9,800/);
     assert.doesNotMatch(await preview.innerText(), /私用|個人佐證文字|第一期 4500/);
-    const annexTotals = preview.locator('.report-annex tfoot');
-    assert.match(await annexTotals.innerText(), /所列項目試算總計\s+14,000/);
-    assert.doesNotMatch(await annexTotals.innerText(), /9,800|小計/);
+    assert.match(await table.locator('tfoot').innerText(), /已填項目抵銷小計\s+乙方給付甲方\s+800[\s\S]*本次約定給付總額\s+乙方給付甲方\s+9,800/);
+    const annexTotals = preview.locator('.report-annex').getByRole('table', { name: '賠償試算結果' }).locator('tfoot');
+    assert.match(await annexTotals.innerText(), /抵銷後淨給付\s+乙方給付甲方\s+14,000/);
+    assert.doesNotMatch(await annexTotals.innerText(), /9,800/);
     for (const orientation of ['portrait', 'landscape']) {
       await page.locator('#report-orientation').selectOption(orientation);
       await page.locator(`#report-preview [data-orientation="${orientation}"]`).waitFor();
@@ -420,6 +421,47 @@ test('和解範本各自保存選定項目與付款，單案可輸出兩種 A4 �
     assert.equal(saved.settlement.plans.vehicle.amount, 9000);
     assert.equal(saved.settlement.plans.advance.items[claim.items[2].id].amount, 800);
     assert.equal(saved.settlement.plans.selected.items[claim.items[2].id].disposition, 'settled');
+  } finally {
+    await context.close();
+  }
+});
+
+test('甲乙方兩個肇責範例在頁面與和解書一致，待約定可保留', async () => {
+  const { page, context } = await fresh({ viewport: { width: 390, height: 844 } });
+  try {
+    const claim = testCase();
+    claim.settlement.ownRole = 'b';
+    claim.items = [
+      { ...blankItem(), name: '我方車損', group: 'own', amount: 36000 },
+      { ...blankItem(), name: '對方車損', group: 'other', amount: 10000 },
+    ];
+    for (const [percentage, bLoss, aLoss, aPayment, bPayment, direction, net] of [
+      [90, 36000, 10000, '32,400', '1,000', '甲方給付乙方', '31,400'],
+      [30, 15000, 20000, '4,500', '14,000', '乙方給付甲方', '9,500'],
+    ]) {
+      claim.items[0].amount = bLoss;
+      claim.items[1].amount = aLoss;
+      await seedCase(page, claim);
+      await page.getByRole('spinbutton', { name: '甲方肇事責任' }).fill(String(percentage));
+      assert.equal(await page.getByLabel('乙方肇事責任').inputValue(), String(100 - percentage));
+      assert.equal(await page.locator('#net-amount').innerText(), net);
+      assert.match(await page.locator('#net-label').innerText(), new RegExp(direction));
+      assert.match(await page.locator('#result-breakdown').innerText(), new RegExp(`甲方給付乙方小計\\s+${aPayment}[\\s\\S]*乙方給付甲方小計\\s+${bPayment}`));
+      assert.match(await page.locator('#item-table').innerText(), /甲方車損[\s\S]*乙方車損/);
+      await page.getByRole('button', { name: '佐證與和解' }).click();
+      await page.getByLabel('和解範本').selectOption('full');
+      await page.getByRole('button', { name: '將所有已列項目設為本次結清' }).click();
+      await page.getByRole('button', { name: '預覽和解書' }).click();
+      const preview = page.locator('#report-preview');
+      const body = preview.getByRole('table', { name: '本次和解與給付明細' });
+      await body.waitFor();
+      assert.match(await body.locator('tfoot').innerText(), /本次約定給付總額\s+待約定/);
+      const result = preview.locator('.report-annex').getByRole('table', { name: '賠償試算結果' });
+      assert.match(await result.innerText(), new RegExp(`甲方給付乙方\\s+${aPayment}[\\s\\S]*乙方給付甲方\\s+${bPayment}[\\s\\S]*${direction}\\s+${net}`));
+      assert.doesNotMatch(await preview.innerText(), /我方|對方/);
+      await screen(page);
+      await page.getByRole('button', { name: '關閉' }).click();
+    }
   } finally {
     await context.close();
   }
@@ -465,14 +507,14 @@ test('Google Drive backups carry case edits and attachments across independent b
     await first.page.locator('#drive-save').click();
     await first.page.getByText('案件與附件已同步至 Google 雲端硬碟。').waitFor();
     await first.page.getByRole('button', { name: '案件試算' }).click();
-    await first.page.locator('#own-liability').fill('17');
+    await first.page.locator('#liability-b').fill('17');
     await first.page.waitForFunction(() => document.querySelector('#drive-status').textContent.includes('已同步'));
     await second.page.getByRole('button', { name: '案件管理' }).click();
     await second.page.locator('#drive-connect').click();
     await second.page.locator('#drive-open').click();
     await second.page.getByText('已開啟雲端案件，後續變更會自動同步。').waitFor();
     await second.page.getByRole('button', { name: '案件試算' }).click();
-    assert.equal(await second.page.locator('#own-liability').inputValue(), '17');
+    assert.equal(await second.page.locator('#liability-b').inputValue(), '17');
     await second.page.getByRole('button', { name: '佐證與和解' }).click();
     await second.page.getByText('receipt.txt', { exact: true }).waitFor();
   } finally {
