@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BACKUP_VERSION, blankItem, calculate, formatMoney, itemAmount, parseBackup } from '../docs/model.js';
+import { BACKUP_VERSION, blankItem, calculate, formatMoney, itemAmount, parseBackup, planDraft } from '../docs/model.js';
 import { renderReport } from '../docs/report.js';
 import { testCase } from './fixture.mjs';
 
@@ -102,7 +102,9 @@ test('existing backups retain party and payment information when role fields are
   for (const key of ['ownRole', 'aPoliceRef', 'bPoliceRef', 'aAgent', 'bAgent', 'handlingRef', 'scopeItems', 'paymentDetails', 'insuranceTerms']) {
     delete claim.settlement[key];
   }
-  const [restored] = parseBackup({ version: BACKUP_VERSION, cases: [claim] });
+  delete claim.settlement.plan;
+  delete claim.settlement.plans;
+  const [restored] = parseBackup({ version: 2, cases: [claim] });
   const report = renderReport(restored, 'settlement');
   assert.equal(restored.settlement.ownRole, 'a');
   assert.equal(restored.settlement.scopeItems, '');
@@ -110,6 +112,36 @@ test('existing backups retain party and payment information when role fields are
   assert.match(report, /<td>原我方<\/td><td>原對方<\/td>/);
   assert.match(report, /乙方給付甲方/);
   assert.doesNotMatch(report, /警方資料當事人代號/);
+});
+
+test('plan backups keep separate terms and reject incompatible or missing damage entries', () => {
+  const claim = testCase();
+  const draft = claim.settlement;
+  const [vehicle, , injury] = claim.items;
+  draft.plan = 'vehicle';
+  draft.plans.vehicle = {
+    ...planDraft(draft), amount: 9500,
+    items: { [vehicle.id]: { disposition: 'settled', amount: 9500, details: '<特定項目>' } },
+  };
+  draft.plan = 'advance';
+  draft.plans.advance = {
+    ...planDraft(draft), amount: 600,
+    items: { [injury.id]: { disposition: 'advance', amount: 600, details: '指定期間' } },
+  };
+  const read = () => parseBackup({ version: BACKUP_VERSION, cases: [claim] })[0];
+  assert.deepEqual(read().settlement.plans, draft.plans);
+  const advance = renderReport(read(), 'settlement');
+  assert.match(advance, /先行給付協議書[\s\S]*指定期間[\s\S]*先行給付[\s\S]*600/);
+  assert.doesNotMatch(advance, /9,500|12,000|私用/);
+  draft.plan = 'vehicle';
+  const property = renderReport(read(), 'settlement');
+  assert.match(property, /財物損害部分和解書[\s\S]*&lt;特定項目&gt;[\s\S]*9,500/);
+  assert.doesNotMatch(property, /指定期間|<特定項目>/);
+  draft.plans.vehicle.items[injury.id] = draft.plans.advance.items[injury.id];
+  assert.throws(read);
+  delete draft.plans.vehicle.items[injury.id];
+  claim.items.splice(2, 1);
+  assert.throws(read);
 });
 
 test('backup validation rejects invalid dates, inactive money fields and duplicate IDs', () => {

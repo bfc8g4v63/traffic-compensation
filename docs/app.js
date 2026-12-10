@@ -1,6 +1,6 @@
 import * as drive from './drive.js';
 import { allowedFile, canPreview, listFiles, packFile, removeFiles, restoreFiles, saveFiles } from './attachments.js';
-import { BACKUP_VERSION, blankItem, calculate, formatDate, formatDetail, formatMoney, GROUPS, isIncomeLoss, INSURANCE_TERMS, itemAmount, itemBasis, makeCase, METHODS, parseBackup, PARTY_FIELDS, SCOPES, settlementParties, STORAGE_KEY } from './model.js';
+import { agreementFields, BACKUP_VERSION, blankItem, calculate, formatDate, formatDetail, formatMoney, GROUPS, isIncomeLoss, INSURANCE_TERMS, itemAmount, itemBasis, ITEM_DISPOSITIONS, makeCase, METHODS, parseBackup, PARTY_FIELDS, planDispositions, planDraft, planItem, SCOPES, SETTLEMENT_PLANS, settlementParties, STORAGE_KEY } from './model.js';
 import { breakdown, directionLabel, escapeHtml as h, renderReport } from './report.js';
 
 const $ = (id) => document.getElementById(id);
@@ -24,6 +24,10 @@ const current = () => cases.find((claim) => claim.id === activeId);
 const options = (values) => Object.entries(values).map(([id, label]) => `<option value="${id}">${label}</option>`).join('');
 const action = (id, label, key = '', extra = '') => `<button type="button" class="button compact ${extra}" data-action="${id}" data-id="${h(key)}">${label}</button>`;
 const normalize = (text) => String(text).normalize('NFKC').toLocaleLowerCase('zh-TW').trim();
+
+for (const [id, { name }] of Object.entries(SETTLEMENT_PLANS)) draftForm.elements.plan.add(new Option(name, id));
+$('plan-comparison').innerHTML = Object.entries(SETTLEMENT_PLANS).map(([id, { name, description }]) =>
+  `<div><dt>${name}</dt><dd>${description}</dd><dd class="plan-comparison-amount" data-plan-summary="${id}"></dd></div>`).join('');
 
 function notice(message, error = false) {
   const display = $('notice');
@@ -166,13 +170,89 @@ function refreshDraft() {
   for (const { role, side } of settlementParties(draft)) {
     $(`party-${side}-heading`).textContent = `${side === 'a' ? '我方' : '對方'}（和解書${role}）`;
   }
-  const noPayment = draft.direction === 'none';
+  const plan = draft.plan ? planDraft(draft) : null;
+  const payment = plan ?? draft;
+  const noPayment = payment.direction === 'none';
+  const selections = plan ? Object.values(plan.items) : [];
+  const advances = selections.filter((entry) => entry.disposition === 'advance');
   const control = draftForm.elements;
+  control.direction.querySelector('[value="none"]').disabled = advances.length > 0;
   control.amount.disabled = noPayment;
   control.method.disabled = noPayment;
   control.paymentDate.disabled = noPayment;
   control.paymentDetails.disabled = noPayment;
   $('scope-note').textContent = SCOPES[draft.scope].reserved;
+  $('scope-fields').hidden = Boolean(plan);
+  $('plan-editor').hidden = !plan;
+  $('agreed-amount-note').hidden = !plan;
+  $('plan-all-actions').hidden = draft.plan !== 'full' || !current().items.length;
+  $('plan-note').textContent = plan ? SETTLEMENT_PLANS[draft.plan].description : '';
+  for (const summary of $('plan-comparison').querySelectorAll('[data-plan-summary]')) {
+    const saved = draft.plans[summary.dataset.planSummary];
+    const amount = saved && saved.amount !== '' ? `${formatMoney(saved.amount)} 元` : '待約定';
+    summary.textContent = `處理 ${Object.keys(saved?.items ?? {}).length} 筆・約定實付 ${amount}`;
+  }
+  $('plan-status').textContent = plan && current().items.length
+    ? `本次結清 ${selections.length - advances.length} 筆，先行給付 ${advances.length} 筆，保留另議 ${current().items.length - selections.length} 筆。${advances.some(({ amount }) => amount === '') ? '請填寫先行給付的約定金額。' : ''}`
+    : '';
+}
+
+function refreshPlanItems(claim) {
+  const draft = claim.settlement;
+  if (!draft.plan) {
+    $('plan-items').replaceChildren();
+    return;
+  }
+  const plan = planDraft(draft);
+  $('plan-items').innerHTML = claim.items.map((item) => {
+    const { disposition, amount, details } = planItem(plan, item);
+    const states = planDispositions(draft.plan, item.group);
+    const disabled = disposition === 'reserved' ? ' disabled' : '';
+    return `<div class="plan-item" data-item-id="${h(item.id)}" role="group" aria-labelledby="plan-item-${h(item.id)}">
+      <div class="plan-item-heading"><strong id="plan-item-${h(item.id)}">${h(item.name)}</strong>
+        <span class="record-meta">${GROUPS[item.group]} · 原始試算 ${formatDetail(itemAmount(item, claim))} 元</span></div>
+      ${states.length === 1 ? '<p class="plan-reserved">保留另議</p>' : `
+        <label>本次處理<select data-plan-field="disposition">${states.map((state) =>
+          `<option value="${state}"${state === disposition ? ' selected' : ''}>${ITEM_DISPOSITIONS[state]}</option>`).join('')}</select></label>
+        <label>個別約定金額（元）<input type="number" min="0" max="999999999999" step="1" data-plan-field="amount" value="${h(amount)}"${disabled}></label>
+        <label class="plan-item-details">約定期間或範圍<input type="text" maxlength="200" data-plan-field="details" value="${h(details)}"${disabled}></label>`}
+      </div>`;
+  }).join('') || '<p class="empty">請在「案件試算」新增損害項目。</p>';
+}
+
+function clearPlanItem(draft, id) {
+  for (const plan of Object.values(draft.plans)) delete plan.items[id];
+}
+
+function editPlan(draft) {
+  return draft.plans[draft.plan] ??= planDraft(draft);
+}
+
+function savePlanItem(claim, target) {
+  const draft = claim.settlement;
+  const row = target.closest('[data-item-id]');
+  const item = claim.items.find(({ id }) => id === row.dataset.itemId);
+  const plan = editPlan(draft);
+  const key = target.dataset.planField;
+  const value = key === 'amount' && target.value !== '' ? target.valueAsNumber : target.value;
+  const entry = { ...planItem(plan, item), [key]: value };
+  if (entry.disposition === 'reserved') delete plan.items[item.id];
+  else plan.items = { ...plan.items, [item.id]: entry };
+
+  if (key === 'disposition') {
+    for (const control of row.querySelectorAll('input')) {
+      control.value = planItem(plan, item)[control.dataset.planField];
+      control.disabled = entry.disposition === 'reserved';
+      control.removeAttribute('aria-invalid');
+    }
+    if (entry.disposition === 'advance' && plan.direction === 'none') {
+      plan.direction = '';
+      plan.amount = '';
+      fillForm(draftForm, agreementFields(draft));
+    }
+  }
+  refreshDraft();
+  touch(claim);
 }
 
 function renderView() {
@@ -201,7 +281,8 @@ function renderView() {
   }
   if (view === 'documents') {
     currentFiles = [];
-    fillForm(draftForm, claim.settlement);
+    fillForm(draftForm, agreementFields(claim.settlement));
+    refreshPlanItems(claim);
     refreshDraft();
     void refreshFiles();
   }
@@ -294,7 +375,10 @@ itemForm.addEventListener('submit', (event) => {
     claim.items.push(item);
     $('item-search').value = '';
     $('group-filter').value = '';
-  } else claim.items[index] = item;
+  } else {
+    if (claim.items[index].group !== item.group) clearPlanItem(claim.settlement, item.id);
+    claim.items[index] = item;
+  }
   $('item-dialog').close();
   touch(claim);
   refreshSummary();
@@ -352,24 +436,40 @@ range.addEventListener('input', () => {
 
 draftForm.addEventListener('submit', (event) => event.preventDefault());
 draftForm.addEventListener('input', ({ target }) => {
-  if (!target.name || !target.validity.valid) {
+  if (!target.name && !target.dataset.planField) return;
+  if (!target.validity.valid) {
     target.setAttribute('aria-invalid', 'true');
     return;
   }
   const claim = current();
   const draft = claim.settlement;
   target.removeAttribute('aria-invalid');
-  draft[target.name] = target.type === 'checkbox' ? target.checked
+  if (target.dataset.planField) {
+    savePlanItem(claim, target);
+    return;
+  }
+  const destination = draft.plan && target.hasAttribute('data-plan-payment') ? editPlan(draft) : draft;
+  destination[target.name] = target.type === 'checkbox' ? target.checked
     : target.type === 'number' && target.value !== '' ? target.valueAsNumber : target.value;
-  if (target.name === 'direction' && draft.direction === 'none') {
-    Object.assign(draft, { amount: 0, method: '', paymentDate: '' });
-    fillForm(draftForm, draft);
+  if (target.name === 'direction' && destination.direction === 'none') {
+    Object.assign(destination, { amount: 0, method: '', paymentDate: '' });
+    fillForm(draftForm, agreementFields(draft));
+  }
+  if (target.name === 'plan') {
+    fillForm(draftForm, agreementFields(draft));
+    refreshPlanItems(claim);
   }
   refreshDraft();
   touch(claim);
 });
 draftForm.addEventListener('focusout', ({ target }) => {
-  if (target.getAttribute('aria-invalid') === 'true') fillForm(draftForm, current().settlement);
+  if (target.getAttribute('aria-invalid') !== 'true') return;
+  const claim = current();
+  if (target.dataset.planField) {
+    const id = target.closest('[data-item-id]').dataset.itemId;
+    target.value = planItem(planDraft(claim.settlement), { id })[target.dataset.planField];
+    target.removeAttribute('aria-invalid');
+  } else fillForm(draftForm, agreementFields(claim.settlement));
 });
 
 for (const form of [caseForm, itemForm]) {
@@ -625,10 +725,22 @@ function handleClick(event) {
       const item = claim.items.find((record) => record.id === id);
       confirmDelete('刪除損害項目', item.name, () => {
         claim.items = claim.items.filter((record) => record.id !== id);
+        clearPlanItem(claim.settlement, id);
         touch(claim);
         refreshItems();
         refreshSummary();
       });
+      break;
+    }
+    case 'settle-all': {
+      const claim = current();
+      const plan = editPlan(claim.settlement);
+      plan.items = Object.fromEntries(claim.items.map((item) => [
+        item.id, { ...planItem(plan, item), disposition: 'settled' },
+      ]));
+      refreshPlanItems(claim);
+      refreshDraft();
+      touch(claim);
       break;
     }
     case 'report': void report(view === 'documents' ? 'settlement' : 'calculation'); break;

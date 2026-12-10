@@ -39,6 +39,15 @@ async function screen(page) {
     const topActions = document.querySelector('.top-actions').getBoundingClientRect();
     if (!dialog && innerWidth <= 680 && (Math.abs(topbar.left - topActions.left) > 1 ||
         Math.abs(topbar.right - topActions.right) > 1)) errors.push('手機頁首按鈕群組未置中');
+    for (const row of root.querySelectorAll('.plan-item')) {
+      const box = row.getBoundingClientRect();
+      if (!box.width) continue;
+      for (const control of row.querySelectorAll('input, select')) {
+        const field = control.getBoundingClientRect();
+        if (field.left < box.left + 7 || field.right > box.right - 7 ||
+            field.top < box.top || field.bottom > box.bottom) errors.push('逐項和解欄位超出容器或間距不足');
+      }
+    }
     for (const button of root.querySelectorAll('button')) {
       const box = button.getBoundingClientRect();
       if (!box.width || !box.height) continue;
@@ -62,6 +71,12 @@ async function screen(page) {
       }
       if (!container.matches('dialog') && (box.top < parent.top - 1 || box.bottom > parent.bottom + 1)) {
         errors.push(`${tag} 按鈕超出容器上下邊界`);
+      }
+      const planActions = button.closest('.plan-actions');
+      if (planActions) {
+        const intended = planActions.getBoundingClientRect();
+        if (Math.abs(box.x + box.width / 2 - intended.x - intended.width / 2) > 1.5 ||
+            box.left < intended.left - 1 || box.right > intended.right + 1) errors.push(`${tag} 方案操作未在容器中置中`);
       }
       if (parent.bottom >= 0 && box.top >= 1 && box.bottom <= innerHeight - 1 &&
           !button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) {
@@ -109,6 +124,17 @@ for (const [name, width, height] of dimensions) {
       await page.getByRole('button', { name: '關閉' }).click();
       await page.getByRole('button', { name: '佐證與和解' }).click();
       await screen(page);
+      await page.getByText('比較四種範本', { exact: true }).click();
+      await page.getByLabel('和解範本').selectOption('full');
+      const all = page.getByRole('button', { name: '將所有已列項目設為本次結清' });
+      await all.scrollIntoViewIfNeeded();
+      await all.click();
+      await screen(page);
+      await page.locator('#plan-editor').screenshot({ path: fileURLToPath(new URL(`plan-layout-${width}.png`, artifacts)) });
+      await page.getByRole('button', { name: '預覽和解書' }).click();
+      await page.locator('#report-preview').getByRole('table', { name: '本次和解與給付明細' }).waitFor();
+      await screen(page);
+      await page.getByRole('button', { name: '關閉' }).click();
       await page.locator('#attachment-file').setInputFiles({ name: '維修估價.txt', mimeType: 'text/plain', buffer: Buffer.from('1500') });
       await page.getByRole('button', { name: '下載', exact: true }).waitFor();
       await screen(page);
@@ -308,6 +334,84 @@ test('報表兩種方向與車損部分和解書可輸出為 PDF，明細可跨�
     await context.close();
   }
 });
+
+test('和解範本各自保存選定項目與付款，單案可輸出兩種 A4 方向', async () => {
+  const { page, context } = await fresh({ viewport: { width: 980, height: 900 }, acceptDownloads: true });
+  try {
+    const claim = testCase();
+    claim.items.push({ ...blankItem(), name: '其他財物損失', group: 'own', amount: 1200, evidence: '個人佐證文字' });
+    await seedCase(page, claim);
+    await page.getByRole('button', { name: '佐證與和解' }).click();
+    const template = page.getByLabel('和解範本');
+    const total = page.getByLabel('約定和解金額');
+    const vehicle = page.getByRole('group', { name: '車輛維修', exact: true });
+    const medical = page.getByRole('group', { name: '醫療支出', exact: true });
+    const other = page.getByRole('group', { name: '其他財物損失', exact: true });
+    const disposition = (row) => row.getByLabel('本次處理');
+    await template.selectOption('vehicle');
+    assert.equal(await disposition(vehicle).inputValue(), 'reserved');
+    await disposition(vehicle).selectOption('settled');
+    assert.equal(await disposition(other).inputValue(), 'reserved');
+    assert.equal(await disposition(medical).count(), 0);
+    await total.fill('9000');
+    await page.getByLabel('給付方式').selectOption('分期給付（另列約定）');
+    await page.getByLabel('匯款及分期細節').fill('第一期 4500 元，第二期 4500 元');
+    await template.selectOption('selected');
+    await disposition(medical).selectOption('settled');
+    await medical.getByLabel('約定期間或範圍').fill('僅限已發生之支出');
+    await template.selectOption('advance');
+    assert.equal(await total.inputValue(), '');
+    await disposition(vehicle).selectOption('settled');
+    await disposition(medical).selectOption('advance');
+    await medical.getByLabel('個別約定金額').fill('800');
+    await medical.getByLabel('約定期間或範圍').fill('截至指定日期之醫療支出');
+    await page.getByLabel('付款方向').selectOption('b-to-a');
+    await total.fill('9800');
+    await template.selectOption('vehicle');
+    assert.equal(await total.inputValue(), '9000');
+    assert.equal(await disposition(vehicle).inputValue(), 'settled');
+    assert.equal(await page.getByLabel('給付方式').inputValue(), '分期給付（另列約定）');
+    await template.selectOption('selected');
+    assert.equal(await medical.getByLabel('約定期間或範圍').inputValue(), '僅限已發生之支出');
+    await template.selectOption('advance');
+    await page.reload();
+    await page.getByRole('button', { name: '佐證與和解' }).click();
+    assert.equal(await template.inputValue(), 'advance');
+    assert.equal(await total.inputValue(), '9800');
+    assert.equal(await medical.getByLabel('個別約定金額').inputValue(), '800');
+    await page.getByText('比較四種範本', { exact: true }).click();
+    assert.match(await page.locator('#plan-comparison').innerText(), /車損先行[\s\S]*約定實付 9,000 元[\s\S]*車損及人傷先行給付[\s\S]*約定實付 9,800 元/);
+    await page.getByRole('button', { name: '預覽和解書' }).click();
+    const preview = page.locator('#report-preview');
+    const table = preview.getByRole('table', { name: '本次和解與給付明細' });
+    assert.match(await table.innerText(), /醫療支出[\s\S]*先行給付[\s\S]*800/);
+    assert.doesNotMatch(await table.innerText(), /其他財物損失|對方財物修理/);
+    assert.match(await preview.innerText(), /款項列入日後結算[\s\S]*已列明的保留項目[\s\S]*其他財物損失[\s\S]*9,800/);
+    assert.doesNotMatch(await preview.innerText(), /私用|個人佐證文字|第一期 4500/);
+    for (const orientation of ['portrait', 'landscape']) {
+      await page.locator('#report-orientation').selectOption(orientation);
+      await page.locator(`#report-preview [data-orientation="${orientation}"]`).waitFor();
+      const pdf = await page.pdf({ path: join(process.cwd(), 'test-results', `settlement-plan-${orientation}.pdf`), preferCSSPageSize: true });
+      const printed = pdf.toString('latin1');
+      const match = printed.match(/\/MediaBox\s*\[0 0 ([\d.]+) ([\d.]+)\]/);
+      const [width, height] = match.slice(1).map(Number);
+      assert.ok(orientation === 'portrait' ? width < height : width > height);
+      assert.ok(Math.abs(Math.min(width, height) - 595) < 2 && Math.abs(Math.max(width, height) - 842) < 2);
+      assert.equal(printed.match(/\/Type \/Page\b/g)?.length, 2);
+    }
+    await page.getByRole('button', { name: '關閉' }).click();
+    await page.getByRole('button', { name: '案件管理' }).click();
+    const download = page.waitForEvent('download');
+    await page.locator('[data-action="export"]').click();
+    const { cases: [saved] } = JSON.parse(await readFile(await (await download).path(), 'utf8'));
+    assert.equal(saved.settlement.plans.vehicle.amount, 9000);
+    assert.equal(saved.settlement.plans.advance.items[claim.items[2].id].amount, 800);
+    assert.equal(saved.settlement.plans.selected.items[claim.items[2].id].disposition, 'settled');
+  } finally {
+    await context.close();
+  }
+});
+
 test('Google Drive backups carry case edits and attachments across independent browsers', async () => {
   let saved;
   let version = 0;

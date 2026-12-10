@@ -1,5 +1,5 @@
 export const STORAGE_KEY = 'traffic-claim.public.tw.v2';
-export const BACKUP_VERSION = 2;
+export const BACKUP_VERSION = 3;
 export const GROUPS = {
   own: '我方財物損害',
   other: '對方財物損害',
@@ -44,10 +44,48 @@ export const INSURANCE_TERMS = {
   separate: '強制汽車責任保險給付另計',
   written: '依其他約定欄所載',
 };
+export const SETTLEMENT_PLANS = {
+  vehicle: { name: '車損先行', description: '指定本次結清的車輛損害，其他財損及人身損害保留另議。' },
+  selected: { name: '車損及指定項目', description: '選擇本次結清的車損及其他項目，並註明適用期間或範圍。' },
+  advance: { name: '車損及人傷先行給付', description: '指定本次結清的財物損害及先行給付的人身損害，先付款列入日後結算。' },
+  full: { name: '全案和解', description: '確認全部已列項目的結清範圍，再約定一次給付或分期。' },
+};
+export const ITEM_DISPOSITIONS = {
+  reserved: '保留另議',
+  settled: '本次結清',
+  advance: '先行給付',
+};
+const RESERVED_ITEM = { disposition: 'reserved', amount: '', details: '' };
+const PAYMENT_DEFAULTS = {
+  direction: '', amount: '', method: '', paymentDate: '', paymentDetails: '',
+  insuranceTerms: '', terms: '',
+};
 const DRAFT_DEFAULTS = {
   ownRole: 'a', aPoliceRef: '', bPoliceRef: '', aAgent: '', bAgent: '',
   handlingRef: '', scopeItems: '', paymentDetails: '', insuranceTerms: '',
+  plan: '',
 };
+
+export function planDispositions(plan, group) {
+  if (group !== 'injury') return ['reserved', 'settled'];
+  if (plan === 'vehicle') return ['reserved'];
+  return ['reserved', plan === 'advance' ? 'advance' : 'settled'];
+}
+
+export function planDraft(draft) {
+  return draft.plans[draft.plan] ?? { ...PAYMENT_DEFAULTS, items: {} };
+}
+
+export function planItem(plan, item) {
+  return Object.hasOwn(plan.items, item.id) ? plan.items[item.id] : RESERVED_ITEM;
+}
+
+export function agreementFields(draft) {
+  if (!draft.plan) return draft;
+  const plan = planDraft(draft);
+  const payment = Object.fromEntries(Object.keys(PAYMENT_DEFAULTS).map((key) => [key, plan[key]]));
+  return { ...draft, ...payment };
+}
 
 // Draft fields and payment directions use a for 我方 and b for 對方.
 export function settlementParties({ ownRole }) {
@@ -60,7 +98,7 @@ export function settlementParties({ ownRole }) {
 export function blankSettlement() {
   const parties = {};
   for (const prefix of ['a', 'b']) for (const field of Object.keys(PARTY_FIELDS)) parties[prefix + field] = '';
-  return { ...parties, ...DRAFT_DEFAULTS, scope: 'property', accidentTime: '', accidentPlace: '', facts: '', direction: '', amount: '', method: '', paymentDate: '', terms: '', signDate: '', signPlace: '', witness: '', attachSchedule: true };
+  return { ...parties, ...DRAFT_DEFAULTS, ...PAYMENT_DEFAULTS, plans: {}, scope: 'property', accidentTime: '', accidentPlace: '', facts: '', signDate: '', signPlace: '', witness: '', attachSchedule: true };
 }
 
 export function makeCase(name = '新案件', date = '', notes = '') {
@@ -108,6 +146,9 @@ const validNumber = (value, min, max) => Number.isFinite(value) && value >= min 
 const validInteger = (value, min, max) => Number.isInteger(value) && validNumber(value, min, max);
 const validId = (id) => typeof id === 'string' && /^[\w-]{1,80}$/.test(id);
 const validAmount = (value) => validNumber(value, 0, 999999999);
+const validAgreedAmount = (value) => value === '' || validInteger(value, 0, 999999999999);
+const isRecord = (value) => value && typeof value === 'object' && !Array.isArray(value);
+const paymentLimits = { terms: 1200, paymentDetails: 600 };
 const distinctIds = (entries) => new Set(entries.map(({ id }) => id)).size === entries.length;
 
 function validItem(item) {
@@ -125,29 +166,53 @@ function validDate(date) {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().startsWith(date);
 }
 
-function validSettlement(draft) {
+function validPayment(draft) {
+  return Object.keys(PAYMENT_DEFAULTS).every((key) => key === 'amount' || validText(draft[key], paymentLimits[key] ?? 200)) &&
+    validAgreedAmount(draft.amount) &&
+    (draft.insuranceTerms === '' || Object.hasOwn(INSURANCE_TERMS, draft.insuranceTerms)) &&
+    (draft.direction === '' || Object.hasOwn(DIRECTIONS, draft.direction)) &&
+    (draft.direction !== 'none' || draft.amount === '' || draft.amount === 0) &&
+    validDate(draft.paymentDate);
+}
+
+function validPlans(plans, items) {
+  if (!isRecord(plans)) return false;
+  const byId = new Map(items.map((item) => [item.id, item]));
+  return Object.entries(plans).every(([key, plan]) =>
+    Object.hasOwn(SETTLEMENT_PLANS, key) && isRecord(plan) && validPayment(plan) && isRecord(plan.items) &&
+    Object.keys(plan).every((field) => field === 'items' || Object.hasOwn(PAYMENT_DEFAULTS, field)) &&
+    Object.entries(plan.items).every(([id, entry]) => {
+      const item = byId.get(id);
+      return item && isRecord(entry) && entry.disposition !== 'reserved' &&
+        planDispositions(key, item.group).includes(entry.disposition) &&
+        (entry.disposition !== 'advance' || plan.direction !== 'none') &&
+        validAgreedAmount(entry.amount) && validText(entry.details, 200) &&
+        Object.keys(entry).every((field) => ['disposition', 'amount', 'details'].includes(field));
+    })
+  );
+}
+
+function validSettlement(draft, items) {
   if (!draft || !Object.hasOwn(SCOPES, draft.scope)) return false;
-  const textFields = Object.keys(blankSettlement()).filter((key) => !['amount', 'attachSchedule'].includes(key));
-  const limits = { terms: 1200, facts: 1000, scopeItems: 600, paymentDetails: 600, aPoliceRef: 50, bPoliceRef: 50 };
+  const textFields = Object.keys(blankSettlement()).filter((key) => !['plans', 'attachSchedule'].includes(key) && !Object.hasOwn(PAYMENT_DEFAULTS, key));
+  const limits = { facts: 1000, scopeItems: 600, aPoliceRef: 50, bPoliceRef: 50 };
   return textFields.every((key) => validText(draft[key], limits[key] ?? 200)) &&
     (draft.accidentTime === '' || /^([01]\d|2[0-3]):[0-5]\d$/.test(draft.accidentTime)) &&
     ['a', 'b'].includes(draft.ownRole) &&
-    (draft.insuranceTerms === '' || Object.hasOwn(INSURANCE_TERMS, draft.insuranceTerms)) &&
-    (draft.direction === '' || Object.hasOwn(DIRECTIONS, draft.direction)) &&
-    (draft.amount === '' || validInteger(draft.amount, 0, 999999999999)) &&
-    (draft.direction !== 'none' || draft.amount === '' || draft.amount === 0) &&
-    validDate(draft.paymentDate) && validDate(draft.signDate) && typeof draft.attachSchedule === 'boolean';
+    (draft.plan === '' || Object.hasOwn(SETTLEMENT_PLANS, draft.plan)) &&
+    validPlans(draft.plans, items) && validPayment(draft) &&
+    validDate(draft.signDate) && typeof draft.attachSchedule === 'boolean';
 }
 
 export function parseBackup(data) {
-  if (!data || ![1, BACKUP_VERSION].includes(data.version) || !Array.isArray(data.cases)) throw new Error('檔案不是有效的案件備份。');
+  if (!data || ![1, 2, BACKUP_VERSION].includes(data.version) || !Array.isArray(data.cases)) throw new Error('檔案不是有效的案件備份。');
   const validCase = (claim) => claim && validId(claim.id) && validText(claim.name, 100) && claim.name.trim() &&
     validDate(claim.date) && validText(claim.notes, 2000) &&
     validInteger(claim.liability, 0, 100) && validInteger(claim.months, 0, 120) &&
     validInteger(claim.elapsed, 0, claim.months) && validAmount(claim.insurance) &&
     typeof claim.updatedAt === 'string' && Number.isFinite(Date.parse(claim.updatedAt)) &&
     Array.isArray(claim.items) && claim.items.every(validItem) && distinctIds(claim.items) &&
-    validSettlement(claim.settlement);
+    validSettlement(claim.settlement, claim.items);
 
   const claims = data.cases.map((claim) => normalizeCase(claim, data.version));
   if (!claims.every(validCase) || !distinctIds(claims)) throw new Error('備份內有無效或重複的案件資料。');
@@ -170,7 +235,7 @@ function normalizeCase(claim, version) {
     return { id, name, group, method: item.method, amount: item.amount, cost, visits, days, dayAmount, evidence };
   });
   const defaults = blankSettlement();
-  const savedDraft = { ...DRAFT_DEFAULTS, ...claim.settlement };
+  const savedDraft = { ...DRAFT_DEFAULTS, plans: {}, ...claim.settlement };
   const settlement = claim.settlement === undefined && version === 1 ? defaults
     : Object.fromEntries(Object.keys(defaults).map((key) => [key, savedDraft[key]]));
   return { id, name, date, notes, liability, months, elapsed, insurance, items, settlement, updatedAt };

@@ -109,18 +109,37 @@
               </div>
             </fieldset>
             <fieldset>
-              <legend>範圍及履行約定</legend>
-              <div class="form-grid">
+              <legend>和解方式與項目</legend>
+              <label class="plan-choice">和解範本<select name="plan"><option value="">自行填寫和解範圍</option></select></label>
+              <details class="plan-comparison">
+                <summary>比較四種範本</summary>
+                <dl id="plan-comparison"></dl>
+              </details>
+              <div id="plan-editor" hidden>
+                <p class="help" id="plan-note"></p>
+                <div id="plan-items" class="plan-items"></div>
+                <div class="actions plan-actions" id="plan-all-actions" hidden>
+                  <button type="button" class="button" data-action="settle-all">將所有已列項目設為本次結清</button>
+                </div>
+                <p class="help" id="plan-status" aria-live="polite"></p>
+              </div>
+              <div class="form-grid" id="scope-fields">
                 <label class="span-all">和解範圍<select name="scope"><option value="property">財物損害部分和解，保留人身傷害</option><option value="injury">人身傷害部分和解，保留財物損害</option><option value="civil">財物及人身損害民事和解</option></select></label>
                 <p class="help span-all" id="scope-note"></p>
                 <label class="span-all">納入和解的項目<textarea name="scopeItems" rows="2" maxlength="600" placeholder="填寫雙方同意結清的項目，例如特定車輛維修費或特定期間的醫療費。"></textarea></label>
-                <label>付款方向<select name="direction"><option value="">留白待填</option><option value="b-to-a">對方給付我方</option><option value="a-to-b">我方給付對方</option><option value="none">雙方無須另行給付</option></select></label>
-                <label>約定和解金額（元）<input name="amount" type="number" min="0" max="999999999999" step="1" placeholder="留白待填"></label>
-                <label>給付方式<select name="method"><option value="">留白待填</option><option>匯款</option><option>現金</option><option>支票</option><option>分期給付（另列約定）</option><option>依其他約定</option></select></label>
-                <label>給付期限<input name="paymentDate" type="date" min="0001-01-01" max="9999-12-31"></label>
-                <label class="span-all">匯款及分期細節（如有）<textarea name="paymentDetails" rows="2" maxlength="600" placeholder="填寫各期金額、日期、收款方式或付款證明的交付方式。"></textarea></label>
-                <label class="span-all">強制險給付約定<select name="insuranceTerms"><option value="">留白待填</option></select></label>
-                <label class="span-all">保留事項及其他約定<textarea name="terms" rows="3" maxlength="1200" placeholder="填寫保留的求償項目、配合事項或其他雙方約定。"></textarea></label>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>給付及其他約定</legend>
+              <div class="form-grid">
+                <label>付款方向<select name="direction" data-plan-payment><option value="">留白待填</option><option value="b-to-a">對方給付我方</option><option value="a-to-b">我方給付對方</option><option value="none">雙方無須另行給付</option></select></label>
+                <label>約定和解金額（元）<input name="amount" data-plan-payment type="number" min="0" max="999999999999" step="1" placeholder="留白待填" aria-describedby="agreed-amount-note"></label>
+                <p class="help span-all" id="agreed-amount-note" hidden>填寫雙方就本次範本約定的實付總額。若有抵銷、保險給付或分期，請在下方約定欄註明。</p>
+                <label>給付方式<select name="method" data-plan-payment><option value="">留白待填</option><option>匯款</option><option>現金</option><option>支票</option><option>分期給付（另列約定）</option><option>依其他約定</option></select></label>
+                <label>給付期限<input name="paymentDate" data-plan-payment type="date" min="0001-01-01" max="9999-12-31"></label>
+                <label class="span-all">匯款及分期細節（如有）<textarea name="paymentDetails" data-plan-payment rows="2" maxlength="600" placeholder="填寫各期金額、日期、收款方式或付款證明的交付方式。"></textarea></label>
+                <label class="span-all">強制險給付約定<select name="insuranceTerms" data-plan-payment><option value="">留白待填</option></select></label>
+                <label class="span-all">保留事項及其他約定<textarea name="terms" data-plan-payment rows="3" maxlength="1200" placeholder="填寫保留的求償項目、配合事項或其他雙方約定。"></textarea></label>
                 <label>簽署日期<input name="signDate" type="date" min="0001-01-01" max="9999-12-31"></label>
                 <label>簽署地點<input name="signPlace" maxlength="200"></label>
                 <label>見證人姓名<input name="witness" maxlength="100"></label>

@@ -173,6 +173,22 @@ legend { padding: 0 6px; font-weight: 750; }
 .party-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .party-fields { display: grid; align-content: start; gap: 9px; }
 .party-fields h3 { font-size: 1rem; }
+.plan-choice { max-width: 26rem; }
+.plan-comparison { margin: 12px 0; border: 1px solid var(--stroke); border-radius: 7px; background: #f4f7f9; }
+.plan-comparison summary { padding: 9px 12px; font-size: .9rem; font-weight: 700; cursor: pointer; }
+.plan-comparison dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; margin: 0; padding: 4px 12px 12px; font-size: .9rem; }
+.plan-comparison dt { font-weight: 750; }
+.plan-comparison dd { margin: 3px 0 0; color: var(--muted); }
+.plan-comparison .plan-comparison-amount { color: var(--ink); font-variant-numeric: tabular-nums; }
+.plan-items { display: grid; gap: 8px; }
+.plan-item { display: grid; grid-template-columns: minmax(0, 1.2fr) repeat(2, minmax(0, 1fr)); align-items: start; gap: 8px 12px; border: 1px solid var(--stroke); border-radius: 7px; padding: 10px 12px; }
+.plan-item-heading { min-width: 0; overflow-wrap: anywhere; }
+.plan-item-details { grid-column: 2 / -1; }
+.plan-item input:disabled { background: #f4f7f9; }
+.plan-reserved { grid-column: 2 / -1; align-self: center; color: var(--muted); font-size: .9rem; }
+.plan-actions { margin: 12px 0; }
+.plan-actions .button { white-space: normal; }
+#plan-status, #agreed-amount-note { margin-block: 4px; }
 .checkbox-field { min-height: 42px; align-self: end; display: flex; align-items: center; gap: 8px; }
 .checkbox-field input { width: 19px; height: 19px; accent-color: var(--accent); }
 dialog { width: min(560px, calc(100% - 24px)); max-height: calc(100dvh - 24px); max-width: none; margin: auto; padding: 0; color: var(--ink); border: 1px solid #bdcdd8; border-radius: 10px; box-shadow: 0 14px 55px #122d4270; overflow: auto; overscroll-behavior: contain; }
@@ -207,6 +223,7 @@ body:has(dialog[open]) { overflow: hidden; }
 .paper .result-total > * { background: #e0e8ee; font-weight: 750; }
 .paper .report-note { margin-top: 7px; color: #3b4952; }
 .paper .paper-terms p { margin: 0 0 4px; }
+.paper .planned-terms table { margin-block: 3px; }
 .paper .signature-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
 .paper .signature-grid section { border: 1px solid #8898a3; padding: 5px 8px; min-height: 42px; }
 .paper .signature-grid section h3 { margin: 0 0 4px; }
@@ -253,11 +270,15 @@ body:has(dialog[open]) { overflow: hidden; }
   .records .amount-cell { grid-column: 2; grid-row: 1; max-width: 132px; }
   .records .actions { justify-content: center; padding-top: 5px; }
   .party-grid { grid-template-columns: minmax(0, 1fr); }
+  .plan-item { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .plan-item-heading, .plan-item-details, .plan-reserved { grid-column: 1 / -1; }
+  .plan-comparison dl { grid-template-columns: minmax(0, 1fr); }
   .attachment-row { grid-template-columns: minmax(0, 1fr); padding-block: 10px; }
   .paper .report-meta { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 365px) {
   .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .plan-item { grid-template-columns: minmax(0, 1fr); }
   .dialog-heading, .dialog-body, .dialog-actions, .report-options { padding-inline: 13px; }
 }
 @media print {
@@ -275,6 +296,8 @@ body:has(dialog[open]) { overflow: hidden; }
   .paper[data-orientation="landscape"] .paper-terms h3 { margin-top: 6px; }
   .paper[data-orientation="landscape"] .paper-terms p { margin-bottom: 2px; }
   .paper[data-orientation="landscape"] .party-table :is(th, td) { padding-block: .65mm; }
+  .paper[data-orientation="landscape"]:has(.planned-terms) { line-height: 1.28; }
+  .paper[data-orientation="landscape"] .planned-terms :is(th, td) { padding-block: .65mm; }
   .paper[data-orientation="landscape"] .accident-details {
     display: grid;
     grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
