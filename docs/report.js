@@ -31,7 +31,7 @@ function reportHeader(title, subtitle) {
   return `<header class="paper-header"><h2>${title}</h2><p class="report-subheading">${subtitle}</p></header>`;
 }
 
-function itemTable(claim, scope, includeEvidence = true) {
+function itemTable(claim, scope, { includeEvidence = true, showTotals = false } = {}) {
   const items = claim.items.filter((item) => scope === 'civil' || (scope === 'injury' ? item.group === 'injury' : item.group !== 'injury'));
   if (!items.length) return '<p>尚無損害項目。</p>';
   const rows = [];
@@ -47,11 +47,29 @@ function itemTable(claim, scope, includeEvidence = true) {
     }
   }
   if (hasIncome) rows.push(['injury', '工作收入損失合計', '依當事人填報金額', incomeTotal]);
+  const totals = showTotals ? itemTotals(rows) : '';
   return `<table aria-label="損害明細">
     <colgroup><col style="width:18%"><col style="width:24%"><col style="width:40%"><col style="width:18%"></colgroup>
     <thead><tr><th scope="col">類別</th><th scope="col">項目</th><th scope="col">${includeEvidence ? '計算依據與佐證' : '計算依據'}</th><th scope="col" class="paper-num">金額（元）</th></tr></thead>
     <tbody>${rows.map(([group, name, basis, amount]) =>
-      `<tr><td>${GROUPS[group]}</td><td>${escapeHtml(name)}</td><td><p>${escapeHtml(basis)}</p></td><td class="paper-num">${formatDetail(amount)}</td></tr>`).join('')}</tbody></table>`;
+      `<tr><td>${GROUPS[group]}</td><td>${escapeHtml(name)}</td><td><p>${escapeHtml(basis)}</p></td><td class="paper-num">${formatDetail(amount)}</td></tr>`).join('')}</tbody>
+    ${totals}</table>`;
+}
+
+function itemTotals(rows) {
+  let own = 0;
+  let other = 0;
+  for (const [group, , , amount] of rows) {
+    if (group === 'other') other += amount;
+    else own += amount;
+  }
+  const bothSides = rows.some(([group]) => group === 'other') && rows.some(([group]) => group !== 'other');
+  const subtotal = (label, amount) =>
+    `<tr><th scope="row" colspan="3">${label}</th><td class="paper-num">${formatDetail(amount)}</td></tr>`;
+  return `<tfoot>
+    ${bothSides ? subtotal('我方所列損害小計', own) + subtotal('對方所列損害小計', other) : ''}
+    <tr class="result-total"><th scope="row" colspan="3">所列項目試算總計</th><td class="paper-num">${formatDetail(own + other)}</td></tr>
+  </tfoot>`;
 }
 
 function resultTable(result, scope) {
@@ -118,8 +136,8 @@ function settlementPlan(claim) {
         : '<p>未列為「本次結清」的財物及人身損害，其請求權均予保留，得另行協商。</p>'}
       ${reserved.size ? `<p>已列明的保留項目　${[...reserved].map(escapeHtml).join('、')}</p>` : ''}`;
   const annex = draft.attachSchedule && included.length ? `<section class="report-annex">
-      ${reportHeader('附件　所列項目試算參考', '原始試算金額。實際給付與結清範圍依和解書正文。')}
-      ${itemTable({ ...claim, items: included }, 'civil', false)}
+      ${reportHeader('附件　所列項目試算參考', '依所列損害的原始金額加總。實際給付與結清範圍依和解書正文。')}
+      ${itemTable({ ...claim, items: included }, 'civil', { includeEvidence: false, showTotals: true })}
     </section>` : '';
   return { title, coverage, annex };
 }

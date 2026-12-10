@@ -39,6 +39,16 @@ async function screen(page) {
     const topActions = document.querySelector('.top-actions').getBoundingClientRect();
     if (!dialog && innerWidth <= 680 && (Math.abs(topbar.left - topActions.left) > 1 ||
         Math.abs(topbar.right - topActions.right) > 1)) errors.push('手機頁首按鈕群組未置中');
+    for (const frame of root.querySelectorAll('.paper table, .paper .signature-grid section')) {
+      const box = frame.getBoundingClientRect();
+      if (!box.width) continue;
+      const style = getComputedStyle(frame);
+      const paper = frame.closest('.paper').getBoundingClientRect();
+      if (style.borderLeftWidth !== '2px' || style.borderRightWidth !== style.borderLeftWidth ||
+          style.borderRightColor !== style.borderLeftColor ||
+          (frame.matches('table') && style.borderCollapse !== 'separate') ||
+          box.left < paper.left - 1 || box.right > paper.right + 1) errors.push('A4 報表兩側框線不完整或粗細不一致');
+    }
     for (const row of root.querySelectorAll('.plan-item')) {
       const box = row.getBoundingClientRect();
       if (!box.width) continue;
@@ -388,6 +398,9 @@ test('和解範本各自保存選定項目與付款，單案可輸出兩種 A4 �
     assert.doesNotMatch(await table.innerText(), /其他財物損失|對方財物修理/);
     assert.match(await preview.innerText(), /款項列入日後結算[\s\S]*已列明的保留項目[\s\S]*其他財物損失[\s\S]*9,800/);
     assert.doesNotMatch(await preview.innerText(), /私用|個人佐證文字|第一期 4500/);
+    const annexTotals = preview.locator('.report-annex tfoot');
+    assert.match(await annexTotals.innerText(), /所列項目試算總計\s+14,000/);
+    assert.doesNotMatch(await annexTotals.innerText(), /9,800|小計/);
     for (const orientation of ['portrait', 'landscape']) {
       await page.locator('#report-orientation').selectOption(orientation);
       await page.locator(`#report-preview [data-orientation="${orientation}"]`).waitFor();

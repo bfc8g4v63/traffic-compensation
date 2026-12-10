@@ -144,6 +144,29 @@ test('plan backups keep separate terms and reject incompatible or missing damage
   assert.throws(read);
 });
 
+test('plan annex adds selected gross losses once and keeps the negotiated amount separate', () => {
+  const claim = testCase();
+  const draft = claim.settlement;
+  const [vehicle, other, , , wagesPerDay, wagesTotal] = claim.items;
+  claim.liability = 70;
+  claim.insurance = 1200;
+  wagesTotal.amount = 1475.34;
+  draft.plan = 'selected';
+  draft.plans.selected = {
+    ...planDraft(draft), amount: 8500,
+    items: Object.fromEntries([vehicle, other, wagesPerDay, wagesTotal].map(({ id }) =>
+      [id, { disposition: 'settled', amount: '', details: '' }])),
+  };
+  const html = renderReport(claim, 'settlement');
+  const [, annex] = html.split('<section class="report-annex">');
+  assert.match(annex, /工作收入損失合計[\s\S]*4,100.34/);
+  assert.match(annex, /我方所列損害小計<\/th><td class="paper-num">16,100.34/);
+  assert.match(annex, /對方所列損害小計<\/th><td class="paper-num">4,800/);
+  assert.match(annex, /所列項目試算總計<\/th><td class="paper-num">20,900.34/);
+  assert.doesNotMatch(annex, /醫療支出|後續照護|8,500/);
+  assert.match(html, /約定金額　新臺幣 8,500 元整/);
+});
+
 test('backup validation rejects invalid dates, inactive money fields and duplicate IDs', () => {
   const claim = testCase();
   const backup = (...cases) => parseBackup({ version: BACKUP_VERSION, cases });
