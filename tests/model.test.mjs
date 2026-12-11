@@ -200,3 +200,25 @@ test('settled property belonging to the fully liable party is marked self-funded
   claim.liability = 90;
   assert.doesNotMatch(report(), /0（自行負擔）/);
 });
+test('report title follows actual scope, with separate confirmation for full settlement', () => {
+  const claim = testCase();
+  const draft = claim.settlement;
+  draft.plan = 'full';
+  const plan = draft.plans.full = planDraft(draft);
+  const title = () => renderReport(claim, 'settlement').match(/<h2>(.*?)<\/h2>/)[1];
+  assert.equal(title(), '交通事故民事部分和解書');
+  const settle = item => plan.items[item.id] = { disposition: 'settled', amount: '', details: '' };
+  settle(claim.items[0]);
+  assert.equal(title(), '交通事故財物損害部分和解書');
+  claim.items.forEach(settle);
+  assert.equal(title(), '交通事故民事部分和解書');
+  plan.fullConfirmed = true;
+  assert.equal(title(), '交通事故民事和解書');
+  delete plan.items[claim.items[0].id];
+  assert.equal(title(), '交通事故民事部分和解書');
+  draft.plan = '';
+  draft.scope = 'civil';
+  assert.equal(title(), '交通事故民事部分和解書');
+  draft.fullConfirmed = true;
+  assert.equal(title(), '交通事故民事和解書');
+});

@@ -72,7 +72,7 @@ const PAYMENT_DEFAULTS = {
 const DRAFT_DEFAULTS = {
   ownRole: 'a', aPoliceRef: '', bPoliceRef: '', aAgent: '', bAgent: '',
   handlingRef: '', scopeItems: '', paymentDetails: '', insuranceTerms: '',
-  plan: '',
+  plan: '', fullConfirmed: false,
 };
 
 export function planDispositions(plan, group) {
@@ -87,6 +87,13 @@ export function planDraft(draft) {
 
 export function planItem(plan, item) {
   return Object.hasOwn(plan.items, item.id) ? plan.items[item.id] : RESERVED_ITEM;
+}
+
+export function canConfirmFull(claim) {
+  const draft = claim.settlement;
+  if (!draft.plan) return draft.scope === 'civil';
+  const plan = planDraft(draft);
+  return claim.items.length > 0 && claim.items.every(item => planItem(plan, item).disposition === 'settled');
 }
 
 export function agreedOffset(items, plan) {
@@ -211,7 +218,7 @@ function validPlans(plans, items) {
   const byId = new Map(items.map((item) => [item.id, item]));
   return Object.entries(plans).every(([key, plan]) =>
     Object.hasOwn(SETTLEMENT_PLANS, key) && isRecord(plan) && validPayment(plan) && isRecord(plan.items) &&
-    Object.keys(plan).every((field) => field === 'items' || Object.hasOwn(PAYMENT_DEFAULTS, field)) &&
+    Object.keys(plan).every((field) => field === 'items' || (field === 'fullConfirmed' && typeof plan.fullConfirmed === 'boolean') || Object.hasOwn(PAYMENT_DEFAULTS, field)) &&
     Object.entries(plan.items).every(([id, entry]) => {
       const item = byId.get(id);
       return item && isRecord(entry) && entry.disposition !== 'reserved' &&
@@ -225,13 +232,13 @@ function validPlans(plans, items) {
 
 function validSettlement(draft, items) {
   if (!draft || !Object.hasOwn(SCOPES, draft.scope)) return false;
-  const textFields = Object.keys(blankSettlement()).filter((key) => !['plans', 'attachSchedule'].includes(key) && !Object.hasOwn(PAYMENT_DEFAULTS, key));
+  const textFields = Object.keys(blankSettlement()).filter((key) => !['plans', 'attachSchedule', 'fullConfirmed'].includes(key) && !Object.hasOwn(PAYMENT_DEFAULTS, key));
   const limits = { facts: 1000, scopeItems: 600, aPoliceRef: 50, bPoliceRef: 50 };
   return textFields.every((key) => validText(draft[key], limits[key] ?? 200)) &&
     (draft.accidentTime === '' || /^([01]\d|2[0-3]):[0-5]\d$/.test(draft.accidentTime)) &&
     ['a', 'b'].includes(draft.ownRole) &&
     (draft.plan === '' || Object.hasOwn(SETTLEMENT_PLANS, draft.plan)) &&
-    validPlans(draft.plans, items) && validPayment(draft) &&
+    typeof draft.fullConfirmed === 'boolean' && validPlans(draft.plans, items) && validPayment(draft) &&
     validDate(draft.signDate) && typeof draft.attachSchedule === 'boolean';
 }
 

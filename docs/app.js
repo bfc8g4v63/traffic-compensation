@@ -1,6 +1,6 @@
 import * as drive from './drive.js';
 import { allowedFile, canPreview, listFiles, packFile, removeFiles, restoreFiles, saveFiles } from './attachments.js';
-import { agreedOffset, agreementFields, BACKUP_VERSION, blankItem, calculate, formatDate, formatDetail, formatMoney, GROUPS, groupLabel, groupSide, isIncomeLoss, INSURANCE_TERMS, itemAmount, itemBasis, ITEM_DISPOSITIONS, liabilityByRole, makeCase, METHODS, parseBackup, PARTY_FIELDS, partyRoles, partyText, paymentDirection, planDispositions, planDraft, planItem, SCOPES, SETTLEMENT_PLANS, settlementParties, STORAGE_KEY } from './model.js';
+import { canConfirmFull, agreedOffset, agreementFields, BACKUP_VERSION, blankItem, calculate, formatDate, formatDetail, formatMoney, GROUPS, groupLabel, groupSide, isIncomeLoss, INSURANCE_TERMS, itemAmount, itemBasis, ITEM_DISPOSITIONS, liabilityByRole, makeCase, METHODS, parseBackup, PARTY_FIELDS, partyRoles, partyText, paymentDirection, planDispositions, planDraft, planItem, SCOPES, SETTLEMENT_PLANS, settlementParties, STORAGE_KEY } from './model.js';
 import { breakdown, directionLabel, escapeHtml as h, renderReport } from './report.js';
 
 const $ = (id) => document.getElementById(id);
@@ -206,6 +206,12 @@ function refreshDraft() {
   const offset = plan && agreedOffset(current().items, plan);
   const payment = offset ?? plan ?? draft;
   const noPayment = payment.direction === 'none';
+  const confirmation = $('full-confirmed');
+  confirmation.disabled = !canConfirmFull(current());
+  confirmation.checked = !confirmation.disabled && (plan ?? draft).fullConfirmed === true;
+  $('full-confirm-note').textContent = confirmation.disabled
+    ? '逐項方案須將全部已列項目設為本次結清；自行填寫時須選擇財物及人身損害民事和解。'
+    : '請另行確認雙方同意結清全部民事損害，包括尚未登錄的項目。';
   const selections = plan ? Object.values(plan.items) : [];
   const advances = selections.filter((entry) => entry.disposition === 'advance');
   const control = draftForm.elements;
@@ -260,7 +266,11 @@ function refreshPlanItems(claim) {
 }
 
 function clearPlanItem(draft, id) {
-  for (const plan of Object.values(draft.plans)) delete plan.items[id];
+  draft.fullConfirmed = false;
+  for (const plan of Object.values(draft.plans)) {
+    delete plan.items[id];
+    plan.fullConfirmed = false;
+  }
 }
 
 function editPlan(draft) {
@@ -279,6 +289,7 @@ function savePlanItem(claim, target) {
   else plan.items = { ...plan.items, [item.id]: entry };
 
   if (key === 'disposition') {
+    plan.fullConfirmed = false;
     for (const control of row.querySelectorAll('input')) {
       control.value = planItem(plan, item)[control.dataset.planField];
       control.disabled = entry.disposition === 'reserved';
@@ -412,6 +423,8 @@ itemForm.addEventListener('submit', (event) => {
   };
   const index = claim.items.findIndex((record) => record.id === item.id);
   if (index < 0) {
+    for (const plan of Object.values(claim.settlement.plans)) plan.fullConfirmed = false;
+    claim.settlement.fullConfirmed = false;
     claim.items.push(item);
     $('item-search').value = '';
     $('group-filter').value = '';
@@ -464,6 +477,13 @@ settings.addEventListener('focusout', ({ target }) => {
 
 draftForm.addEventListener('submit', (event) => event.preventDefault());
 draftForm.addEventListener('input', ({ target }) => {
+  if (target.id === 'full-confirmed') {
+    const claim = current();
+    const draft = claim.settlement;
+    (draft.plan ? editPlan(draft) : draft).fullConfirmed = canConfirmFull(claim) && target.checked;
+    touch(claim);
+    return;
+  }
   if (!target.name && !target.dataset.planField) return;
   if (!target.validity.valid) {
     target.setAttribute('aria-invalid', 'true');
@@ -483,6 +503,7 @@ draftForm.addEventListener('input', ({ target }) => {
     Object.assign(destination, { amount: 0, method: '', paymentDate: '' });
     fillForm(draftForm, agreementFields(draft, claim.items));
   }
+  if (target.name === 'scope' || target.name === 'scopeItems') draft.fullConfirmed = false;
   if (target.name === 'ownRole') refreshRoleLabels(claim);
   if (target.name === 'plan' || target.name === 'ownRole') {
     fillForm(draftForm, agreementFields(draft, claim.items));
@@ -770,6 +791,7 @@ function handleClick(event) {
     case 'settle-all': {
       const claim = current();
       const plan = editPlan(claim.settlement);
+      plan.fullConfirmed = false;
       plan.items = Object.fromEntries(claim.items.map((item) => [
         item.id, { ...planItem(plan, item), disposition: 'settled' },
       ]));
