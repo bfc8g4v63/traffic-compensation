@@ -673,6 +673,7 @@ $('backup-file').addEventListener('change', async ({ target }) => {
   }
 });
 
+const siteTitle = document.title;
 async function refreshReport() {
   const revision = ++activeReport;
   const claim = current();
@@ -686,6 +687,7 @@ async function refreshReport() {
   const print = $('print-report');
   print.dataset.orientation = orientation;
   print.innerHTML = markup;
+  document.title = print.querySelector('.paper-header h2')?.textContent || siteTitle;
   $('page-size').textContent = `@page { size: A4 ${orientation}; margin: 12mm; }`;
   $('report-preview').innerHTML = `<article class="paper" data-orientation="${orientation}">${markup}</article>`;
   $('report-preview').scrollTop = 0;
@@ -698,6 +700,10 @@ async function report(type) {
   if (!$('report-dialog').open) $('report-dialog').showModal();
 }
 
+$('report-dialog').addEventListener('close', () => {
+  activeReport++;
+  document.title = siteTitle;
+});
 $('report-type').addEventListener('change', refreshReport);
 $('report-orientation').addEventListener('change', refreshReport);
 $('report-extra').addEventListener('change', refreshReport);

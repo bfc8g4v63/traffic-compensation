@@ -320,6 +320,7 @@ test('報表兩種方向與車損部分和解書可輸出為 PDF，明細可跨�
       await page.locator('#report-type').selectOption(type);
       await page.locator('#report-preview').getByRole('heading', { name: type === 'calculation'
         ? '交通事故損害賠償試算表' : '交通事故財物損害部分和解書', exact: true }).waitFor();
+      assert.equal(await page.title(), await page.locator('#report-preview .paper-header h2').first().innerText());
       for (const orientation of ['portrait', 'landscape']) {
         await page.locator('#report-orientation').selectOption(orientation);
         await page.locator(`#report-preview [data-orientation="${orientation}"]`).waitFor();
@@ -333,6 +334,8 @@ test('報表兩種方向與車損部分和解書可輸出為 PDF，明細可跨�
         }
       }
     }
+    await page.getByRole('button', { name: '關閉', exact: true }).click();
+    await page.waitForFunction(() => document.title === '車禍損害賠償試算');
     const claim = testCase();
     for (let i = 1; i <= 55; i++) claim.items.push({ ...blankItem(), name: `跨頁驗證項目 ${i}`, amount: i });
     await seedCase(page, claim);
