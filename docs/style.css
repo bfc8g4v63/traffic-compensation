@@ -67,6 +67,9 @@ h1 { font-size: clamp(1.65rem, 2.8vw, 2.2rem); line-height: 1.25; font-weight: 8
 #view-subtitle { margin-top: 6px; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
 .actions { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; }
 .top-actions { flex: none; }
+@media screen {
+  .topbar:has(#top-report:not([hidden])) { position: sticky; top: 0; z-index: 4; background: #edf1f4; padding-block: 6px; }
+}
 .button {
   min-height: 44px;
   display: inline-flex;
@@ -145,8 +148,8 @@ input[aria-invalid="true"] { border-color: var(--danger); }
 .records { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: .9rem; }
 .records th { padding: 9px; background: #f0f4f7; color: #334c5d; text-align: start; font-weight: 750; }
 .records td { padding: 8px 9px; border-bottom: 1px solid #e6edf1; overflow-wrap: anywhere; }
-.records th.amount-cell, .records td.amount-cell { text-align: end; font-variant-numeric: tabular-nums; }
-.records th.action-cell { text-align: center; }
+.records .amount-cell { font-variant-numeric: tabular-nums; }
+
 .item-records col:nth-child(1) { width: 29%; }
 .item-records col:nth-child(2) { width: 35%; }
 .item-records col:nth-child(3) { width: 16%; }
@@ -223,7 +226,7 @@ body:has(dialog[open]) { overflow: hidden; }
 .paper thead + tbody > tr:first-child > *,
 .paper tbody + tfoot > tr:first-child > * { border-block-start: var(--paper-rule); }
 .paper th { background: #edf1f4; font-weight: 750; }
-.paper .paper-num { text-align: end; font-variant-numeric: tabular-nums; }
+.paper .paper-num { font-variant-numeric: tabular-nums; }
 .paper .result-total > * { background: #e0e8ee; font-weight: 750; }
 .paper .report-note { margin-top: 7px; color: #3b4952; }
 .paper .paper-terms p { margin: 0 0 4px; }
@@ -234,6 +237,9 @@ body:has(dialog[open]) { overflow: hidden; }
 .paper .signature-grid .signature-other { grid-column: 1 / -1; }
 .paper .report-annex { margin-top: 8px; }
 .paper .attachment-index { margin: 3px 0 0; padding-inline-start: 18px; }
+
+table tr > :is(th, td):first-child { text-align: left; }
+table tr > :is(th, td):nth-child(n+2) { text-align: center; }
 
 @media (max-width: 1160px) {
   .shell { grid-template-columns: 171px minmax(0, 1fr); }
