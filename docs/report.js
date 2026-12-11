@@ -153,16 +153,17 @@ function settlementPlan(claim) {
     : draft.plan === 'vehicle' ? SCOPES.property.title
       : advances.length ? '交通事故部分和解及先行給付協議書' : '交通事故部分和解書';
   const publicName = (item) => isIncomeLoss(item) ? '工作收入損失' : partyText(item.name, roles);
-  const reserved = new Set(claim.items.filter((item) => planItem(plan, item).disposition === 'reserved').map(publicName));
+  const reservedItems = claim.items.filter(item => planItem(plan, item).disposition === 'reserved');
+  const reserved = new Set(reservedItems.map(publicName));
   const hasEntered = included.some(item => planItem(plan, item).amount !== '');
   function amountLabel(item, { amount, disposition }) {
-    if (amount !== '') return formatMoney(amount);
     const owner = groupSide(item.group);
     const payer = owner === 'a' ? 'b' : 'a';
     const payerShare = payer === 'b' ? claim.liability : 100 - claim.liability;
-    if (disposition === 'settled' && item.group !== 'injury' && payerShare === 0) {
+    if (disposition === 'settled' && item.group !== 'injury' && payerShare === 0 && (amount === '' || amount === 0)) {
       return `${roles[owner]}自行負擔，${roles[payer]}應付 0 元`;
     }
+    if (amount !== '') return formatMoney(amount);
     return disposition === 'settled' && !hasEntered && plan.amount !== '' ? '併入約定總額' : '待約定';
   }
   const table = `<table aria-label="本次和解與給付明細">
@@ -175,13 +176,14 @@ function settlementPlan(claim) {
       }).join('') : '<tr><td colspan="3">本次處理項目　＿＿＿＿＿＿</td></tr>'}</tbody>
       ${agreedTotals(included, plan, roles)}</table>`;
   const reservation = full ? '雙方就上表所列損害達成民事和解。其餘約定依本書所載。'
-    : advances.length ? '先行給付之款項列入日後結算。未列為「本次結清」的損害、先行給付後的差額及後續損害，均保留請求權。'
+    : advances.length ? '先行給付之款項列入日後結算，屆時扣除已實際給付之金額。先行給付項目的餘額及未列明結清之損害，均保留請求權，得另行協商。'
       : '未列為「本次結清」的財物及人身損害，其請求權均予保留，得另行協商。';
-  const coverage = `<p>本次結清及先行給付的範圍，以本書逐項記載為準。</p>${table}
+  const coverage = `<p>本次結清範圍限於表中標示「本次結清」之項目。雙方應付之淨額以「本次約定給付總額」欄所載為準。</p>${table}
       <p>${reservation}</p>
       ${reserved.size ? `<p>已列明的保留項目　${[...reserved].map(escapeHtml).join('、')}</p>` : ''}`;
   const annex = draft.attachSchedule && included.length ? settlementAnnex(claim, included, agreementFields(draft, claim.items)) : '';
-  return { title, coverage, annex };
+  const medicalReserved = reservedItems.some(item => item.group === 'injury' && (item.method === 'followup' || /醫療|醫藥|復健|診療/.test(item.name)));
+  return { title, coverage, annex, medicalReserved };
 }
 
 function settlement(claim) {
@@ -190,6 +192,9 @@ function settlement(claim) {
   const parties = settlementParties(draft);
   const scope = SCOPES[draft.scope];
   const plan = draft.plan ? settlementPlan(claim) : null;
+  const medicalReserved = plan ? plan.medicalReserved : draft.scope === 'property';
+  const insuranceNote = draft.insuranceTerms === 'separate' && medicalReserved
+    ? `。${roles.a}得就保留之醫療費用另行申請強制險給付。日後結算相關人身損害賠償時，已實際領取之強制險給付依法列入計算。` : '';
   const amount = draft.amount === '' ? '＿＿＿＿＿＿' : formatMoney(draft.amount);
   const date = (value) => value ? `西元 ${formatDate(value)}` : '西元＿＿年＿＿月＿＿日';
   const payment = draft.direction === 'none' ? `<p>${paymentDirection(draft.direction, roles)}。約定金額　新臺幣 0 元整</p>` : `
@@ -210,12 +215,13 @@ function settlement(claim) {
     <p>事實及經過　${field(partyText(draft.facts, roles))}</p>
     <div class="paper-terms${plan ? ' planned-terms' : ''}">
       <h3>三、和解範圍與保留權利</h3>
+      <p>雙方同意，本次和解所列項目以肇責比例 ${liabilityText(claim)} 作為協商計算基礎。</p>
       ${plan?.coverage ?? `<p>${scope.covered} ${scope.reserved}</p>
       <p>納入和解的項目　${field(partyText(draft.scopeItems, roles))}</p>
       <p>本次約定給付總額　${draft.amount === '' ? '待約定' : `新臺幣 ${amount} 元`}</p>`}
       <h3>四、給付及保險約定</h3>
       <div class="paper-payment">${payment}
-      <p>強制險給付約定　${field(INSURANCE_TERMS[draft.insuranceTerms])}</p></div>
+      <p>強制險給付約定　${field(INSURANCE_TERMS[draft.insuranceTerms])}${insuranceNote}</p></div>
       <h3>五、履行及其他約定</h3>
       <p>${plan ? '本書所列義務履行完畢後，雙方就明列為「本次結清」的項目結清。'
         : '本書所列義務履行完畢後，雙方就約定範圍結清。'}刑事告訴、保險請求及第三人權利依相關法令辦理。</p>
