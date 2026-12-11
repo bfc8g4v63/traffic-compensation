@@ -161,7 +161,7 @@ function settlementPlan(claim) {
     const payer = owner === 'a' ? 'b' : 'a';
     const payerShare = payer === 'b' ? claim.liability : 100 - claim.liability;
     if (disposition === 'settled' && item.group !== 'injury' && payerShare === 0 && (amount === '' || amount === 0)) {
-      return `${roles[owner]}自行負擔，${roles[payer]}應付 0 元`;
+      return '0（自行負擔）';
     }
     if (amount !== '') return formatMoney(amount);
     return disposition === 'settled' && !hasEntered && plan.amount !== '' ? '併入約定總額' : '待約定';

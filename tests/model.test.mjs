@@ -188,13 +188,15 @@ test('settled property belonging to the fully liable party is marked self-funded
   const plan = draft.plans.selected = planDraft(draft);
   for (const item of claim.items) plan.items[item.id] = { disposition: 'settled', amount: '', details: '' };
   const report = () => renderReport(claim, 'settlement');
-  for (const [role, percentage, owner, payer] of [['b',100,'甲方','乙方'], ['a',100,'乙方','甲方'], ['b',0,'乙方','甲方']]) {
+  for (const [role, percentage, owner] of [['b',100,'甲方'], ['a',100,'乙方'], ['b',0,'乙方']]) {
     draft.ownRole = role;
     claim.liability = percentage;
-    assert.equal(report().split(owner + '自行負擔，' + payer + '應付 0 元').length, 2);
+    const rows = report().match(/<tr>[^]*?<\/tr>/g).filter(row => row.includes('0（自行負擔）'));
+    assert.equal(rows.length, 1);
+    assert.ok(rows[0].includes(owner + '財物損害'));
   }
   plan.items[claim.items[0].id].amount = 123;
-  assert.doesNotMatch(report(), /自行負擔/);
+  assert.doesNotMatch(report(), /0（自行負擔）/);
   claim.liability = 90;
-  assert.doesNotMatch(report(), /自行負擔/);
+  assert.doesNotMatch(report(), /0（自行負擔）/);
 });
