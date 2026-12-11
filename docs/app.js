@@ -1,6 +1,6 @@
 import * as drive from './drive.js';
 import { allowedFile, canPreview, listFiles, packFile, removeFiles, restoreFiles, saveFiles } from './attachments.js';
-import { agreementFields, BACKUP_VERSION, blankItem, calculate, formatDate, formatDetail, formatMoney, GROUPS, groupLabel, groupSide, isIncomeLoss, INSURANCE_TERMS, itemAmount, itemBasis, ITEM_DISPOSITIONS, liabilityByRole, makeCase, METHODS, parseBackup, PARTY_FIELDS, partyRoles, partyText, paymentDirection, planDispositions, planDraft, planItem, SCOPES, SETTLEMENT_PLANS, settlementParties, STORAGE_KEY } from './model.js';
+import { agreedOffset, agreementFields, BACKUP_VERSION, blankItem, calculate, formatDate, formatDetail, formatMoney, GROUPS, groupLabel, groupSide, isIncomeLoss, INSURANCE_TERMS, itemAmount, itemBasis, ITEM_DISPOSITIONS, liabilityByRole, makeCase, METHODS, parseBackup, PARTY_FIELDS, partyRoles, partyText, paymentDirection, planDispositions, planDraft, planItem, SCOPES, SETTLEMENT_PLANS, settlementParties, STORAGE_KEY } from './model.js';
 import { breakdown, directionLabel, escapeHtml as h, renderReport } from './report.js';
 
 const $ = (id) => document.getElementById(id);
@@ -203,13 +203,17 @@ function fillForm(form, values) {
 function refreshDraft() {
   const draft = current().settlement;
   const plan = draft.plan ? planDraft(draft) : null;
-  const payment = plan ?? draft;
+  const offset = plan && agreedOffset(current().items, plan);
+  const payment = offset ?? plan ?? draft;
   const noPayment = payment.direction === 'none';
   const selections = plan ? Object.values(plan.items) : [];
   const advances = selections.filter((entry) => entry.disposition === 'advance');
   const control = draftForm.elements;
   control.direction.querySelector('[value="none"]').disabled = advances.length > 0;
-  control.amount.disabled = noPayment;
+  control.direction.disabled = Boolean(offset);
+  control.amount.disabled = Boolean(offset) || noPayment;
+  control.amount.value = payment.amount;
+  control.direction.value = payment.direction;
   control.method.disabled = noPayment;
   control.paymentDate.disabled = noPayment;
   control.paymentDetails.disabled = noPayment;
@@ -221,7 +225,8 @@ function refreshDraft() {
   $('plan-note').textContent = plan ? SETTLEMENT_PLANS[draft.plan].description : '';
   for (const summary of $('plan-comparison').querySelectorAll('[data-plan-summary]')) {
     const saved = draft.plans[summary.dataset.planSummary];
-    const amount = saved && saved.amount !== '' ? `${formatMoney(saved.amount)} 元` : '待約定';
+    const total = saved && (agreedOffset(current().items, saved) ?? saved).amount;
+    const amount = total != null && total !== '' ? `${formatMoney(total)} 元` : '待約定';
     summary.textContent = `處理 ${Object.keys(saved?.items ?? {}).length} 筆・約定實付 ${amount}`;
   }
   $('plan-status').textContent = plan && current().items.length
@@ -282,7 +287,7 @@ function savePlanItem(claim, target) {
     if (entry.disposition === 'advance' && plan.direction === 'none') {
       plan.direction = '';
       plan.amount = '';
-      fillForm(draftForm, agreementFields(draft));
+      fillForm(draftForm, agreementFields(draft, claim.items));
     }
   }
   refreshDraft();
@@ -316,7 +321,7 @@ function renderView() {
   }
   if (view === 'documents') {
     currentFiles = [];
-    fillForm(draftForm, agreementFields(claim.settlement));
+    fillForm(draftForm, agreementFields(claim.settlement, claim.items));
     refreshPlanItems(claim);
     refreshDraft();
     void refreshFiles();
@@ -476,11 +481,11 @@ draftForm.addEventListener('input', ({ target }) => {
     : target.type === 'number' && target.value !== '' ? target.valueAsNumber : target.value;
   if (target.name === 'direction' && destination.direction === 'none') {
     Object.assign(destination, { amount: 0, method: '', paymentDate: '' });
-    fillForm(draftForm, agreementFields(draft));
+    fillForm(draftForm, agreementFields(draft, claim.items));
   }
   if (target.name === 'ownRole') refreshRoleLabels(claim);
   if (target.name === 'plan' || target.name === 'ownRole') {
-    fillForm(draftForm, agreementFields(draft));
+    fillForm(draftForm, agreementFields(draft, claim.items));
     refreshPlanItems(claim);
   }
   refreshDraft();
@@ -493,7 +498,7 @@ draftForm.addEventListener('focusout', ({ target }) => {
     const id = target.closest('[data-item-id]').dataset.itemId;
     target.value = planItem(planDraft(claim.settlement), { id })[target.dataset.planField];
     target.removeAttribute('aria-invalid');
-  } else fillForm(draftForm, agreementFields(claim.settlement));
+  } else fillForm(draftForm, agreementFields(claim.settlement, claim.items));
 });
 
 for (const form of [caseForm, itemForm]) {

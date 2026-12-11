@@ -352,6 +352,7 @@ test('和解範本各自保存選定項目與付款，單案可輸出兩種 A4 �
   const { page, context } = await fresh({ viewport: { width: 980, height: 900 }, acceptDownloads: true });
   try {
     const claim = testCase();
+    claim.settlement.ownRole = 'b';
     claim.items.push({ ...blankItem(), name: '其他財物損失', group: 'own', amount: 1200, evidence: '個人佐證文字' });
     await seedCase(page, claim);
     await page.getByRole('button', { name: '佐證與和解' }).click();
@@ -376,10 +377,9 @@ test('和解範本各自保存選定項目與付款，單案可輸出兩種 A4 �
     assert.equal(await total.inputValue(), '');
     await disposition(vehicle).selectOption('settled');
     await disposition(medical).selectOption('advance');
-    await medical.getByLabel('個別約定金額').fill('800');
+    await medical.getByLabel('個別約定金額').fill('25654');
     await medical.getByLabel('約定期間或範圍').fill('截至指定日期之醫療支出');
-    await page.getByLabel('付款方向').selectOption('b-to-a');
-    await total.fill('9800');
+    assert.equal(await total.isDisabled(), true);
     await template.selectOption('vehicle');
     assert.equal(await total.inputValue(), '9000');
     assert.equal(await disposition(vehicle).inputValue(), 'settled');
@@ -390,21 +390,22 @@ test('和解範本各自保存選定項目與付款，單案可輸出兩種 A4 �
     await page.reload();
     await page.getByRole('button', { name: '佐證與和解' }).click();
     assert.equal(await template.inputValue(), 'advance');
-    assert.equal(await total.inputValue(), '9800');
-    assert.equal(await medical.getByLabel('個別約定金額').inputValue(), '800');
+    assert.equal(await total.inputValue(), '25654');
+    assert.equal(await medical.getByLabel('個別約定金額').inputValue(), '25654');
     await page.getByText('比較四種範本', { exact: true }).click();
-    assert.match(await page.locator('#plan-comparison').innerText(), /車損先行[\s\S]*約定實付 9,000 元[\s\S]*車損及人傷先行給付[\s\S]*約定實付 9,800 元/);
+    assert.match(await page.locator('#plan-comparison').innerText(), /車損先行[\s\S]*約定實付 9,000 元[\s\S]*車損及人傷先行給付[\s\S]*約定實付 25,654 元/);
     await page.getByRole('button', { name: '預覽和解書' }).click();
     const preview = page.locator('#report-preview');
     const table = preview.getByRole('table', { name: '本次和解與給付明細' });
-    assert.match(await table.innerText(), /醫療支出[\s\S]*先行給付[\s\S]*800/);
+    assert.match(await table.innerText(), /醫療支出[\s\S]*先行給付[\s\S]*25,654/);
     assert.doesNotMatch(await table.innerText(), /其他財物損失|乙方財物修理/);
-    assert.match(await preview.innerText(), /款項列入日後結算[\s\S]*已列明的保留項目[\s\S]*其他財物損失[\s\S]*9,800/);
+    assert.match(await preview.innerText(), /款項列入日後結算[\s\S]*已列明的保留項目[\s\S]*其他財物損失[\s\S]*25,654/);
     assert.doesNotMatch(await preview.innerText(), /私用|個人佐證文字|第一期 4500/);
-    assert.match(await table.locator('tfoot').innerText(), /已填項目抵銷小計\s+乙方給付甲方\s+800[\s\S]*本次約定給付總額\s+乙方給付甲方\s+9,800/);
+    assert.match(await table.locator('tfoot').innerText(), /已填項目抵銷小計\s+甲方給付乙方\s+25,654[\s\S]*本次約定給付總額\s+甲方給付乙方\s+25,654/);
+    assert.match(await preview.locator('.paper-payment').innerText(), /約定金額　新臺幣 25,654 元整/);
     const annexTotals = preview.locator('.report-annex').getByRole('table', { name: '賠償試算結果' }).locator('tfoot');
-    assert.match(await annexTotals.innerText(), /抵銷後淨給付\s+乙方給付甲方\s+14,000/);
-    assert.doesNotMatch(await annexTotals.innerText(), /9,800/);
+    assert.match(await annexTotals.innerText(), /抵銷後淨給付\s+甲方給付乙方\s+14,000/);
+    assert.doesNotMatch(await annexTotals.innerText(), /25,654/);
     for (const orientation of ['portrait', 'landscape']) {
       await page.locator('#report-orientation').selectOption(orientation);
       await page.locator(`#report-preview [data-orientation="${orientation}"]`).waitFor();
@@ -422,7 +423,7 @@ test('和解範本各自保存選定項目與付款，單案可輸出兩種 A4 �
     await page.locator('[data-action="export"]').click();
     const { cases: [saved] } = JSON.parse(await readFile(await (await download).path(), 'utf8'));
     assert.equal(saved.settlement.plans.vehicle.amount, 9000);
-    assert.equal(saved.settlement.plans.advance.items[claim.items[2].id].amount, 800);
+    assert.equal(saved.settlement.plans.advance.items[claim.items[2].id].amount, 25654);
     assert.equal(saved.settlement.plans.selected.items[claim.items[2].id].disposition, 'settled');
   } finally {
     await context.close();

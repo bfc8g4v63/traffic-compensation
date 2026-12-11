@@ -89,11 +89,24 @@ export function planItem(plan, item) {
   return Object.hasOwn(plan.items, item.id) ? plan.items[item.id] : RESERVED_ITEM;
 }
 
-export function agreementFields(draft) {
+export function agreedOffset(items, plan) {
+  let count = 0;
+  let net = 0;
+  for (const item of items) {
+    const entry = planItem(plan, item);
+    if (entry.disposition === 'reserved' || entry.amount === '') continue;
+    count++;
+    net += entry.amount * (groupSide(item.group) === 'a' ? 1 : -1);
+  }
+  return count ? { count, amount: Math.abs(net), direction: net > 0 ? 'b-to-a' : net < 0 ? 'a-to-b' : 'none' } : null;
+}
+
+export function agreementFields(draft, items) {
   if (!draft.plan) return draft;
   const plan = planDraft(draft);
   const payment = Object.fromEntries(Object.keys(PAYMENT_DEFAULTS).map((key) => [key, plan[key]]));
-  return { ...draft, ...payment };
+  const offset = agreedOffset(items, plan);
+  return offset ? { ...draft, ...payment, amount: offset.amount, direction: offset.direction } : { ...draft, ...payment };
 }
 
 // Keep the stored sides independent of the displayed contract roles for existing backups.

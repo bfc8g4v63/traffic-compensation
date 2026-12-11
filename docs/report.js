@@ -1,4 +1,4 @@
-import { agreementFields, calculate, formatDate, formatMoney, groupLabel, groupSide, isIncomeLoss, INSURANCE_TERMS, itemAmount, itemBasis, ITEM_DISPOSITIONS, liabilityByRole, PARTY_FIELDS, partyRoles, partyText, paymentDirection, planDraft, planItem, SCOPES, settlementParties } from './model.js';
+import { agreedOffset, agreementFields, calculate, formatDate, formatMoney, groupLabel, groupSide, isIncomeLoss, INSURANCE_TERMS, itemAmount, itemBasis, ITEM_DISPOSITIONS, liabilityByRole, PARTY_FIELDS, partyRoles, partyText, paymentDirection, planDraft, planItem, SCOPES, settlementParties } from './model.js';
 
 export const escapeHtml = (input) => String(input ?? '').replace(/[&<>"']/g, (character) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -130,13 +130,13 @@ function settlementAnnex(claim, items, draft, legacy = false) {
 }
 
 function agreedTotals(included, plan, roles) {
-  const entered = included.filter((item) => planItem(plan, item).amount !== '');
-  const net = entered.reduce((sum, item) => sum + planItem(plan, item).amount * (groupSide(item.group) === 'a' ? 1 : -1), 0);
-  const totalText = plan.amount === '' ? '待約定' : formatMoney(plan.amount);
-  const direction = plan.amount === '' || !plan.direction ? '' : `　${paymentDirection(plan.direction, roles)}`;
-  const enteredLabel = entered.length < included.length ? '已填項目抵銷小計' : '逐項約定抵銷合計';
+  const offset = agreedOffset(included, plan);
+  const payment = offset ?? plan;
+  const totalText = payment.amount === '' ? '待約定' : formatMoney(payment.amount);
+  const direction = payment.amount === '' || !payment.direction ? '' : `　${paymentDirection(payment.direction, roles)}`;
+  const enteredLabel = offset?.count < included.length ? '已填項目抵銷小計' : '逐項約定抵銷合計';
   return `<tfoot>
-    ${entered.length ? totalRow(`${enteredLabel}　${directionLabel(net, roles)}`, formatMoney(Math.abs(net)), 2, entered.length === included.length && plan.amount === '') : ''}
+    ${offset ? totalRow(`${enteredLabel}　${paymentDirection(offset.direction, roles)}`, formatMoney(offset.amount), 2, false) : ''}
     ${totalRow(`本次約定給付總額${direction}`, totalText, 2)}
     </tfoot>`;
 }
@@ -154,8 +154,9 @@ function settlementPlan(claim) {
       : advances.length ? '交通事故部分和解及先行給付協議書' : '交通事故部分和解書';
   const publicName = (item) => isIncomeLoss(item) ? '工作收入損失' : partyText(item.name, roles);
   const reserved = new Set(claim.items.filter((item) => planItem(plan, item).disposition === 'reserved').map(publicName));
+  const hasEntered = included.some(item => planItem(plan, item).amount !== '');
   const amountLabel = ({ amount, disposition }) => amount !== '' ? formatMoney(amount)
-    : disposition === 'settled' && plan.amount !== '' ? '併入約定總額' : '待約定';
+    : disposition === 'settled' && !hasEntered && plan.amount !== '' ? '併入約定總額' : '待約定';
   const table = `<table aria-label="本次和解與給付明細">
       <colgroup><col style="width:58%"><col style="width:18%"><col style="width:24%"></colgroup>
       <thead><tr><th scope="col">類別、項目及範圍</th><th scope="col">處理方式</th><th scope="col" class="paper-num">約定金額（元）</th></tr></thead>
@@ -171,19 +172,19 @@ function settlementPlan(claim) {
   const coverage = `<p>本次結清及先行給付的範圍，以本書逐項記載為準。</p>${table}
       <p>${reservation}</p>
       ${reserved.size ? `<p>已列明的保留項目　${[...reserved].map(escapeHtml).join('、')}</p>` : ''}`;
-  const annex = draft.attachSchedule && included.length ? settlementAnnex(claim, included, agreementFields(draft)) : '';
+  const annex = draft.attachSchedule && included.length ? settlementAnnex(claim, included, agreementFields(draft, claim.items)) : '';
   return { title, coverage, annex };
 }
 
 function settlement(claim) {
-  const draft = agreementFields(claim.settlement);
+  const draft = agreementFields(claim.settlement, claim.items);
   const roles = partyRoles(draft);
   const parties = settlementParties(draft);
   const scope = SCOPES[draft.scope];
   const plan = draft.plan ? settlementPlan(claim) : null;
   const amount = draft.amount === '' ? '＿＿＿＿＿＿' : formatMoney(draft.amount);
   const date = (value) => value ? `西元 ${formatDate(value)}` : '西元＿＿年＿＿月＿＿日';
-  const payment = draft.direction === 'none' ? `<p>${paymentDirection(draft.direction, roles)}。</p>` : `
+  const payment = draft.direction === 'none' ? `<p>${paymentDirection(draft.direction, roles)}。約定金額　新臺幣 0 元整</p>` : `
       <p>付款方向　${field(paymentDirection(draft.direction, roles))}　　約定金額　新臺幣 ${amount} 元整</p>
       <p>給付方式　${field(draft.method)}　　給付期限　${date(draft.paymentDate)}</p>
       ${draft.paymentDetails || draft.method.includes('分期') ? `<p class="payment-details">匯款及分期細節　${field(partyText(draft.paymentDetails, roles))}</p>` : ''}`;
