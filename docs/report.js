@@ -155,15 +155,23 @@ function settlementPlan(claim) {
   const publicName = (item) => isIncomeLoss(item) ? '工作收入損失' : partyText(item.name, roles);
   const reserved = new Set(claim.items.filter((item) => planItem(plan, item).disposition === 'reserved').map(publicName));
   const hasEntered = included.some(item => planItem(plan, item).amount !== '');
-  const amountLabel = ({ amount, disposition }) => amount !== '' ? formatMoney(amount)
-    : disposition === 'settled' && !hasEntered && plan.amount !== '' ? '併入約定總額' : '待約定';
+  function amountLabel(item, { amount, disposition }) {
+    if (amount !== '') return formatMoney(amount);
+    const owner = groupSide(item.group);
+    const payer = owner === 'a' ? 'b' : 'a';
+    const payerShare = payer === 'b' ? claim.liability : 100 - claim.liability;
+    if (disposition === 'settled' && item.group !== 'injury' && payerShare === 0) {
+      return `${roles[owner]}自行負擔，${roles[payer]}應付 0 元`;
+    }
+    return disposition === 'settled' && !hasEntered && plan.amount !== '' ? '併入約定總額' : '待約定';
+  }
   const table = `<table aria-label="本次和解與給付明細">
       <colgroup><col style="width:58%"><col style="width:18%"><col style="width:24%"></colgroup>
       <thead><tr><th scope="col">類別、項目及範圍</th><th scope="col">處理方式</th><th scope="col" class="paper-num">約定金額（元）</th></tr></thead>
       <tbody>${included.length ? included.map((item) => {
         const entry = planItem(plan, item);
         return `<tr><td><p>${groupLabel(item.group, roles)}　${escapeHtml(publicName(item))}${entry.details ? `\n${escapeHtml(partyText(entry.details, roles))}` : ''}</p></td>
-          <td>${ITEM_DISPOSITIONS[entry.disposition]}</td><td class="paper-num">${amountLabel(entry)}</td></tr>`;
+          <td>${ITEM_DISPOSITIONS[entry.disposition]}</td><td class="paper-num">${amountLabel(item, entry)}</td></tr>`;
       }).join('') : '<tr><td colspan="3">本次處理項目　＿＿＿＿＿＿</td></tr>'}</tbody>
       ${agreedTotals(included, plan, roles)}</table>`;
   const reservation = full ? '雙方就上表所列損害達成民事和解。其餘約定依本書所載。'

@@ -181,3 +181,20 @@ test('backup validation rejects invalid dates, inactive money fields and duplica
   claim.settlement.amount = 100;
   assert.throws(() => backup(claim));
 });
+test('settled property belonging to the fully liable party is marked self-funded', () => {
+  const claim = testCase();
+  const draft = claim.settlement;
+  draft.plan = 'selected';
+  const plan = draft.plans.selected = planDraft(draft);
+  for (const item of claim.items) plan.items[item.id] = { disposition: 'settled', amount: '', details: '' };
+  const report = () => renderReport(claim, 'settlement');
+  for (const [role, percentage, owner, payer] of [['b',100,'甲方','乙方'], ['a',100,'乙方','甲方'], ['b',0,'乙方','甲方']]) {
+    draft.ownRole = role;
+    claim.liability = percentage;
+    assert.equal(report().split(owner + '自行負擔，' + payer + '應付 0 元').length, 2);
+  }
+  plan.items[claim.items[0].id].amount = 123;
+  assert.doesNotMatch(report(), /自行負擔/);
+  claim.liability = 90;
+  assert.doesNotMatch(report(), /自行負擔/);
+});
