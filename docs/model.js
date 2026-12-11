@@ -66,7 +66,7 @@ export const ITEM_DISPOSITIONS = {
 };
 const RESERVED_ITEM = { disposition: 'reserved', amount: '', details: '' };
 const PAYMENT_DEFAULTS = {
-  direction: '', amount: '', method: '', paymentDate: '', paymentDetails: '',
+  paymentMode: 'ratio', direction: '', amount: '', method: '', paymentDate: '', paymentDetails: '',
   insuranceTerms: '', terms: '',
 };
 const DRAFT_DEFAULTS = {
@@ -96,23 +96,34 @@ export function canConfirmFull(claim) {
   return claim.items.length > 0 && claim.items.every(item => planItem(plan, item).disposition === 'settled');
 }
 
-export function agreedOffset(items, plan) {
-  let count = 0;
-  let net = 0;
-  for (const item of items) {
+export function agreedOffset(claim, plan, draft = claim.settlement) {
+  const settings = plan ?? draft;
+  if (settings.paymentMode === 'fixed') return null;
+  const items = [];
+  for (const item of claim.items) {
+    if (!plan) {
+      if (draft.scope === 'civil' || (draft.scope === 'injury') === (item.group === 'injury')) items.push(item);
+      continue;
+    }
     const entry = planItem(plan, item);
-    if (entry.disposition === 'reserved' || entry.amount === '') continue;
-    count++;
-    net += entry.amount * (groupSide(item.group) === 'a' ? 1 : -1);
+    if (entry.disposition === 'reserved' || (entry.disposition === 'advance' && entry.amount === '')) continue;
+    items.push(entry.amount === '' ? item : { ...item, method: 'fixed', amount: entry.amount });
   }
-  return count ? { count, amount: Math.abs(net), direction: net > 0 ? 'b-to-a' : net < 0 ? 'a-to-b' : 'none' } : null;
+  if (!items.length) return { count: 0, amount: '', direction: '' };
+  const net = calculate({ ...claim, items, insurance: settlementInsurance(claim, items, settings) }).net;
+  return { count: items.length, amount: Math.abs(net), direction: net > 0 ? 'b-to-a' : net < 0 ? 'a-to-b' : 'none' };
 }
 
-export function agreementFields(draft, items) {
-  if (!draft.plan) return draft;
-  const plan = planDraft(draft);
-  const payment = Object.fromEntries(Object.keys(PAYMENT_DEFAULTS).map((key) => [key, plan[key]]));
-  const offset = agreedOffset(items, plan);
+export function settlementInsurance(claim, items, payment) {
+  const ids = new Set(items.map(item => item.id));
+  return payment.insuranceTerms !== 'separate' && claim.items.every(item => item.group !== 'injury' || ids.has(item.id)) ? claim.insurance : 0;
+}
+
+export function agreementFields(claim) {
+  const draft = claim.settlement;
+  const plan = draft.plan ? planDraft(draft) : null;
+  const payment = plan ? Object.fromEntries(Object.keys(PAYMENT_DEFAULTS).map(key => [key, plan[key]])) : draft;
+  const offset = agreedOffset(claim, plan);
   return offset ? { ...draft, ...payment, amount: offset.amount, direction: offset.direction } : { ...draft, ...payment };
 }
 
@@ -205,7 +216,7 @@ function validDate(date) {
 }
 
 function validPayment(draft) {
-  return Object.keys(PAYMENT_DEFAULTS).every((key) => key === 'amount' || validText(draft[key], paymentLimits[key] ?? 200)) &&
+  return Object.keys(PAYMENT_DEFAULTS).every((key) => (key === 'paymentMode' ? draft.paymentMode === undefined || ['ratio', 'fixed'].includes(draft.paymentMode) : key === 'amount' || validText(draft[key], paymentLimits[key] ?? 200))) &&
     validAgreedAmount(draft.amount) &&
     (draft.insuranceTerms === '' || Object.hasOwn(INSURANCE_TERMS, draft.insuranceTerms)) &&
     (draft.direction === '' || Object.hasOwn(DIRECTIONS, draft.direction)) &&

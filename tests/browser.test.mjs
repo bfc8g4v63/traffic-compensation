@@ -216,6 +216,7 @@ test('案件、明細、日期滾輪、附件與備份可在瀏覽器操作', as
     await page.locator('#settlement-form').getByLabel('主要求償人稱謂').selectOption('b');
     await page.getByRole('heading', { name: '乙方', exact: true }).waitFor();
     assert.equal(await page.locator('#party-a [name="aName"]').inputValue(), '我方測試姓名');
+    await page.getByLabel('金額計算方式').selectOption('fixed');
     await page.getByLabel('付款方向').selectOption('b-to-a');
     await page.getByLabel('約定和解金額').fill('2000');
     await page.getByLabel('納入和解的項目').fill('車輛修復費用');
@@ -369,6 +370,7 @@ test('和解範本各自保存選定項目與付款，單案可輸出兩種 A4 �
     await disposition(vehicle).selectOption('settled');
     assert.equal(await disposition(other).inputValue(), 'reserved');
     assert.equal(await disposition(medical).count(), 0);
+    await page.getByLabel('金額計算方式').selectOption('fixed');
     await total.fill('9000');
     await page.getByLabel('給付方式').selectOption('分期給付（另列約定）');
     await page.getByLabel('匯款及分期細節').fill('第一期 4500 元，第二期 4500 元');
@@ -378,6 +380,7 @@ test('和解範本各自保存選定項目與付款，單案可輸出兩種 A4 �
     await template.selectOption('advance');
     assert.equal(await total.inputValue(), '');
     await disposition(vehicle).selectOption('settled');
+    await vehicle.getByLabel('個別約定金額').fill('0');
     await disposition(medical).selectOption('advance');
     await medical.getByLabel('個別約定金額').fill('25654');
     await medical.getByLabel('約定期間或範圍').fill('截至指定日期之醫療支出');
@@ -403,7 +406,7 @@ test('和解範本各自保存選定項目與付款，單案可輸出兩種 A4 �
     assert.doesNotMatch(await table.innerText(), /其他財物損失|乙方財物修理/);
     assert.match(await preview.innerText(), /款項列入日後結算[\s\S]*已列明的保留項目[\s\S]*其他財物損失[\s\S]*25,654/);
     assert.doesNotMatch(await preview.innerText(), /私用|個人佐證文字|第一期 4500/);
-    assert.match(await table.locator('tfoot').innerText(), /已填項目抵銷小計\s+甲方給付乙方\s+25,654[\s\S]*本次約定給付總額\s+甲方給付乙方\s+25,654/);
+    assert.match(await table.locator('tfoot').innerText(), /按肇責抵銷小計\s+甲方給付乙方\s+25,654[\s\S]*本次約定給付總額\s+甲方給付乙方\s+25,654/);
     assert.match(await preview.locator('.paper-payment').innerText(), /約定金額　新臺幣 25,654 元整/);
     const settlementMarkup = await page.locator('#print-report').innerHTML();
     const annexTotals = preview.locator('.report-annex').getByRole('table', { name: '賠償試算結果' }).locator('tfoot');
@@ -438,7 +441,7 @@ test('和解範本各自保存選定項目與付款，單案可輸出兩種 A4 �
   }
 });
 
-test('甲乙方兩個肇責範例在頁面與和解書一致，待約定可保留', async () => {
+test('甲乙方兩個肇責範例在頁面與和解書一致，約定金額隨肇責更新', async () => {
   const { page, context } = await fresh({ viewport: { width: 390, height: 844 } });
   try {
     const claim = testCase();
@@ -467,7 +470,7 @@ test('甲乙方兩個肇責範例在頁面與和解書一致，待約定可保�
       const preview = page.locator('#report-preview');
       const body = preview.getByRole('table', { name: '本次和解與給付明細' });
       await body.waitFor();
-      assert.match(await body.locator('tfoot').innerText(), /本次約定給付總額\s+待約定/);
+      assert.match(await body.locator('tfoot').innerText(), new RegExp(`本次約定給付總額\\s+${direction}\\s+${net}`));
       const result = preview.locator('.report-annex').getByRole('table', { name: '賠償試算結果' });
       assert.match(await result.innerText(), new RegExp(`甲方給付乙方\\s+${aPayment}[\\s\\S]*乙方給付甲方\\s+${bPayment}[\\s\\S]*${direction}\\s+${net}`));
       assert.doesNotMatch(await preview.innerText(), /我方|對方/);

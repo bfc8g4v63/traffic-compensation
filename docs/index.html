@@ -135,9 +135,10 @@
             <fieldset>
               <legend>給付及其他約定</legend>
               <div class="form-grid">
+                <label>金額計算方式<select name="paymentMode" data-plan-payment><option value="ratio">依肇責比例計算</option><option value="fixed">手動約定固定總額</option></select></label>
                 <label>付款方向<select name="direction" data-plan-payment><option value="">留白待填</option><option value="a-to-b">甲方給付乙方</option><option value="b-to-a">乙方給付甲方</option><option value="none">雙方無須另行給付</option></select></label>
                 <label>約定和解金額（元）<input name="amount" data-plan-payment type="number" min="0" max="999999999999" step="1" placeholder="留白待填" aria-describedby="agreed-amount-note"></label>
-                <p class="help span-all" id="agreed-amount-note" hidden>有逐項約定金額時，付款方向與總額依雙方已填金額自動抵銷；全部留白時可直接約定總額。</p>
+                <p class="help span-all" id="agreed-amount-note">依肇責計算時，結清項目採個別金額或原始試算金額；先行給付只納入已填金額。雙方應付金額分別取整後抵銷。已談定最終金額可選固定總額。</p>
                 <label>給付方式<select name="method" data-plan-payment><option value="">留白待填</option><option>匯款</option><option>現金</option><option>支票</option><option>分期給付（另列約定）</option><option>依其他約定</option></select></label>
                 <label>給付期限<input name="paymentDate" data-plan-payment type="date" min="0001-01-01" max="9999-12-31"></label>
                 <label class="span-all">匯款及分期細節（如有）<textarea name="paymentDetails" data-plan-payment rows="2" maxlength="600" placeholder="填寫各期金額、日期、收款方式或付款證明的交付方式。"></textarea></label>

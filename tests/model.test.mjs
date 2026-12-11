@@ -154,7 +154,7 @@ test('plan annex rounds its selected losses and nets reciprocal liability paymen
   wagesTotal.amount = 1475.34;
   draft.plan = 'selected';
   draft.plans.selected = {
-    ...planDraft(draft), amount: 8500,
+    ...planDraft(draft), paymentMode: 'fixed', amount: 8500,
     items: Object.fromEntries([vehicle, other, wagesPerDay, wagesTotal].map(({ id }) =>
       [id, { disposition: 'settled', amount: '', details: '' }])),
   };
@@ -196,6 +196,8 @@ test('settled property belonging to the fully liable party is marked self-funded
     assert.ok(rows[0].includes(owner + '財物損害'));
   }
   plan.items[claim.items[0].id].amount = 123;
+  assert.match(report(), /0（自行負擔）/);
+  plan.paymentMode = 'fixed';
   assert.doesNotMatch(report(), /0（自行負擔）/);
   claim.liability = 90;
   assert.doesNotMatch(report(), /0（自行負擔）/);

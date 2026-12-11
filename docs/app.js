@@ -203,7 +203,7 @@ function fillForm(form, values) {
 function refreshDraft() {
   const draft = current().settlement;
   const plan = draft.plan ? planDraft(draft) : null;
-  const offset = plan && agreedOffset(current().items, plan);
+  const offset = agreedOffset(current(), plan);
   const payment = offset ?? plan ?? draft;
   const noPayment = payment.direction === 'none';
   const confirmation = $('full-confirmed');
@@ -226,12 +226,12 @@ function refreshDraft() {
   $('scope-note').textContent = SCOPES[draft.scope].reserved;
   $('scope-fields').hidden = Boolean(plan);
   $('plan-editor').hidden = !plan;
-  $('agreed-amount-note').hidden = !plan;
+  control.paymentMode.value = (plan ?? draft).paymentMode ?? 'ratio';
   $('plan-all-actions').hidden = draft.plan !== 'full' || !current().items.length;
   $('plan-note').textContent = plan ? SETTLEMENT_PLANS[draft.plan].description : '';
   for (const summary of $('plan-comparison').querySelectorAll('[data-plan-summary]')) {
     const saved = draft.plans[summary.dataset.planSummary];
-    const total = saved && (agreedOffset(current().items, saved) ?? saved).amount;
+    const total = saved && (agreedOffset(current(), saved) ?? saved).amount;
     const amount = total != null && total !== '' ? `${formatMoney(total)} 元` : '待約定';
     summary.textContent = `處理 ${Object.keys(saved?.items ?? {}).length} 筆・約定實付 ${amount}`;
   }
@@ -259,7 +259,7 @@ function refreshPlanItems(claim) {
       ${states.length === 1 ? '<p class="plan-reserved">保留另議</p>' : `
         <label>本次處理<select data-plan-field="disposition">${states.map((state) =>
           `<option value="${state}"${state === disposition ? ' selected' : ''}>${ITEM_DISPOSITIONS[state]}</option>`).join('')}</select></label>
-        <label>個別約定金額（元）<input type="number" min="0" max="999999999999" step="1" data-plan-field="amount" value="${h(amount)}"${disabled}></label>
+        <label>個別約定金額（肇責分攤前，元）<input type="number" min="0" max="999999999999" step="1" data-plan-field="amount" value="${h(amount)}"${disabled}></label>
         <label class="plan-item-details">約定期間或範圍<input type="text" maxlength="200" data-plan-field="details" value="${h(details)}"${disabled}></label>`}
       </div>`;
   }).join('') || '<p class="empty">請在「案件試算」新增損害項目。</p>';
@@ -298,7 +298,7 @@ function savePlanItem(claim, target) {
     if (entry.disposition === 'advance' && plan.direction === 'none') {
       plan.direction = '';
       plan.amount = '';
-      fillForm(draftForm, agreementFields(draft, claim.items));
+      fillForm(draftForm, agreementFields(claim));
     }
   }
   refreshDraft();
@@ -332,7 +332,7 @@ function renderView() {
   }
   if (view === 'documents') {
     currentFiles = [];
-    fillForm(draftForm, agreementFields(claim.settlement, claim.items));
+    fillForm(draftForm, agreementFields(claim));
     refreshPlanItems(claim);
     refreshDraft();
     void refreshFiles();
@@ -501,12 +501,12 @@ draftForm.addEventListener('input', ({ target }) => {
     : target.type === 'number' && target.value !== '' ? target.valueAsNumber : target.value;
   if (target.name === 'direction' && destination.direction === 'none') {
     Object.assign(destination, { amount: 0, method: '', paymentDate: '' });
-    fillForm(draftForm, agreementFields(draft, claim.items));
+    fillForm(draftForm, agreementFields(claim));
   }
   if (target.name === 'scope' || target.name === 'scopeItems') draft.fullConfirmed = false;
   if (target.name === 'ownRole') refreshRoleLabels(claim);
   if (target.name === 'plan' || target.name === 'ownRole') {
-    fillForm(draftForm, agreementFields(draft, claim.items));
+    fillForm(draftForm, agreementFields(claim));
     refreshPlanItems(claim);
   }
   refreshDraft();
@@ -519,7 +519,7 @@ draftForm.addEventListener('focusout', ({ target }) => {
     const id = target.closest('[data-item-id]').dataset.itemId;
     target.value = planItem(planDraft(claim.settlement), { id })[target.dataset.planField];
     target.removeAttribute('aria-invalid');
-  } else fillForm(draftForm, agreementFields(claim.settlement, claim.items));
+  } else fillForm(draftForm, agreementFields(claim));
 });
 
 for (const form of [caseForm, itemForm]) {

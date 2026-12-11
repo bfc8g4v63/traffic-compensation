@@ -1,4 +1,4 @@
-import { canConfirmFull, agreedOffset, agreementFields, calculate, formatDate, formatMoney, groupLabel, groupSide, isIncomeLoss, INSURANCE_TERMS, itemAmount, itemBasis, ITEM_DISPOSITIONS, liabilityByRole, PARTY_FIELDS, partyRoles, partyText, paymentDirection, planDraft, planItem, SCOPES, settlementParties } from './model.js';
+import { settlementInsurance, canConfirmFull, agreedOffset, agreementFields, calculate, formatDate, formatMoney, groupLabel, groupSide, isIncomeLoss, INSURANCE_TERMS, itemAmount, itemBasis, ITEM_DISPOSITIONS, liabilityByRole, PARTY_FIELDS, partyRoles, partyText, paymentDirection, planDraft, planItem, SCOPES, settlementParties } from './model.js';
 
 export const escapeHtml = (input) => String(input ?? '').replace(/[&<>"']/g, (character) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -112,9 +112,7 @@ function partyTable(draft, parties) {
 }
 
 function settlementAnnex(claim, items, draft, legacy = false) {
-  const selected = new Set(items.map(({ id }) => id));
-  const allInjurySelected = claim.items.every((item) => item.group !== 'injury' || selected.has(item.id));
-  const insurance = allInjurySelected && draft.insuranceTerms !== 'separate' ? claim.insurance : 0;
+  const insurance = settlementInsurance(claim, items, draft);
   const scopedClaim = { ...claim, items, insurance };
   const result = calculate(scopedClaim);
   const note = result.insuranceApplied > 0 ? ` 人傷已抵扣填報的強制險給付 ${formatMoney(result.insuranceApplied)} 元。`
@@ -129,14 +127,14 @@ function settlementAnnex(claim, items, draft, legacy = false) {
     </section>`;
 }
 
-function agreedTotals(included, plan, roles) {
-  const offset = agreedOffset(included, plan);
+function agreedTotals(claim, plan, roles) {
+  const offset = agreedOffset(claim, plan);
   const payment = offset ?? plan;
   const totalText = payment.amount === '' ? '待約定' : formatMoney(payment.amount);
   const direction = payment.amount === '' || !payment.direction ? '' : `　${paymentDirection(payment.direction, roles)}`;
-  const enteredLabel = offset?.count < included.length ? '已填項目抵銷小計' : '逐項約定抵銷合計';
+  const enteredLabel = '按肇責抵銷小計';
   return `<tfoot>
-    ${offset ? totalRow(`${enteredLabel}　${paymentDirection(offset.direction, roles)}`, formatMoney(offset.amount), 2, false) : ''}
+    ${offset?.count ? totalRow(`${enteredLabel}　${paymentDirection(offset.direction, roles)}`, formatMoney(offset.amount), 2, false) : ''}
     ${totalRow(`本次約定給付總額${direction}`, totalText, 2)}
     </tfoot>`;
 }
@@ -159,11 +157,16 @@ function settlementPlan(claim) {
   const reserved = new Set(reservedItems.map(publicName));
   const hasEntered = included.some(item => planItem(plan, item).amount !== '');
   function amountLabel(item, { amount, disposition }) {
+    const auto = plan.paymentMode !== 'fixed';
     const owner = groupSide(item.group);
     const payer = owner === 'a' ? 'b' : 'a';
     const payerShare = payer === 'b' ? claim.liability : 100 - claim.liability;
-    if (disposition === 'settled' && item.group !== 'injury' && payerShare === 0 && (amount === '' || amount === 0)) {
+    if (disposition === 'settled' && item.group !== 'injury' && payerShare === 0 && (auto || amount === '' || amount === 0)) {
       return '0（自行負擔）';
+    }
+    if (auto && (amount !== '' || disposition === 'settled')) {
+      const base = amount === '' ? itemAmount(item, claim) : amount;
+      return `${formatMoney(base)} × ${payerShare}%`;
     }
     if (amount !== '') return formatMoney(amount);
     return disposition === 'settled' && !hasEntered && plan.amount !== '' ? '併入約定總額' : '待約定';
@@ -176,20 +179,20 @@ function settlementPlan(claim) {
         return `<tr><td><p>${groupLabel(item.group, roles)}　${escapeHtml(publicName(item))}${entry.details ? `\n${escapeHtml(partyText(entry.details, roles))}` : ''}</p></td>
           <td>${ITEM_DISPOSITIONS[entry.disposition]}</td><td class="paper-num">${amountLabel(item, entry)}</td></tr>`;
       }).join('') : '<tr><td colspan="3">本次處理項目　＿＿＿＿＿＿</td></tr>'}</tbody>
-      ${agreedTotals(included, plan, roles)}</table>`;
+      ${agreedTotals(claim, plan, roles)}</table>`;
   const reservation = full ? '雙方另行確認，本次約定履行完畢後，本次事故所生全部民事損害均結清。'
     : advances.length ? '先行給付之款項列入日後結算，屆時扣除已實際給付之金額。先行給付項目的餘額及未列明結清之損害，均保留請求權，得另行協商。'
       : '未列為「本次結清」的財物及人身損害，其請求權均予保留，得另行協商。';
   const coverage = `<p>${full ? '雙方已確認全部民事損害均結清。' : '本次結清範圍限於表中標示「本次結清」之項目。'}雙方應付之淨額以「本次約定給付總額」欄所載為準。</p>${table}
       <p>${reservation}</p>
       ${reserved.size ? `<p>已列明的保留項目　${[...reserved].map(escapeHtml).join('、')}</p>` : ''}`;
-  const annex = draft.attachSchedule && included.length ? settlementAnnex(claim, included, agreementFields(draft, claim.items)) : '';
+  const annex = draft.attachSchedule && included.length ? settlementAnnex(claim, included, agreementFields(claim)) : '';
   const medicalReserved = reservedItems.some(item => item.group === 'injury' && (item.method === 'followup' || /醫療|醫藥|復健|診療/.test(item.name)));
   return { title, coverage, annex, medicalReserved, full };
 }
 
 function settlement(claim) {
-  const draft = agreementFields(claim.settlement, claim.items);
+  const draft = agreementFields(claim);
   const roles = partyRoles(draft);
   const parties = settlementParties(draft);
   const scope = SCOPES[draft.scope];
