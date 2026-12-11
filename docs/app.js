@@ -698,8 +698,8 @@ async function refreshReport() {
   $('report-preview').scrollTop = 0;
 }
 
-async function report(type) {
-  $('report-type').value = type;
+async function previewSettlement() {
+  $('report-type').value = 'settlement';
   $('report-extra').checked = false;
   await refreshReport();
   if (!$('report-dialog').open) $('report-dialog').showModal();
@@ -778,8 +778,7 @@ function handleClick(event) {
       touch(claim);
       break;
     }
-    case 'report': void report(view === 'documents' ? 'settlement' : 'calculation'); break;
-    case 'settlement-report': void report('settlement'); break;
+    case 'report': void previewSettlement(); break;
     case 'print': void refreshReport().then(() => window.print()); break;
     case 'upload': $('attachment-file').click(); break;
     case 'preview-file': previewAttachment(currentFiles.find((file) => file.id === id)); break;

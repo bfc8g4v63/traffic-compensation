@@ -126,7 +126,7 @@ for (const [name, width, height] of dimensions) {
       await page.getByLabel('每日實際損失（元）', { exact: true }).waitFor();
       await screen(page);
       await page.getByRole('button', { name: '取消' }).click();
-      await page.getByRole('button', { name: 'A4 報表' }).click();
+      await page.getByRole('button', { name: '預覽和解書' }).click();
       await screen(page);
       await page.locator('#report-orientation').selectOption('landscape');
       await page.locator('#report-preview [data-orientation="landscape"]').waitFor();
@@ -293,7 +293,8 @@ test('公用版可輸入兩種工作收入損失，A4 僅列合計', async () =>
     const storage = JSON.parse(await page.evaluate((key) => localStorage.getItem(key), STORAGE_KEY));
     assert.equal(storage.cases.length, 1);
     assert.doesNotMatch(JSON.stringify(storage), /salary|divisor|wageLoss/);
-    await page.getByRole('button', { name: 'A4 報表' }).click();
+    await page.getByRole('button', { name: '預覽和解書' }).click();
+    await page.locator('#report-type').selectOption('calculation');
     const report = page.locator('#report-preview');
     await report.getByText('工作收入損失合計').waitFor();
     assert.match(await report.innerText(), /工作收入損失合計\s+依當事人填報金額\s+3,463/);
@@ -315,7 +316,7 @@ test('報表兩種方向與車損部分和解書可輸出為 PDF，明細可跨�
     await page.getByLabel('納入和解的項目').fill('本次事故車輛修復費用');
     await page.getByLabel('強制險給付約定').selectOption('separate');
     await page.getByRole('button', { name: '案件試算' }).click();
-    await page.getByRole('button', { name: 'A4 報表' }).click();
+    await page.getByRole('button', { name: '預覽和解書' }).click();
     for (const type of ['calculation', 'settlement']) {
       await page.locator('#report-type').selectOption(type);
       await page.locator('#report-preview').getByRole('heading', { name: type === 'calculation'
@@ -339,7 +340,8 @@ test('報表兩種方向與車損部分和解書可輸出為 PDF，明細可跨�
     const claim = testCase();
     for (let i = 1; i <= 55; i++) claim.items.push({ ...blankItem(), name: `跨頁驗證項目 ${i}`, amount: i });
     await seedCase(page, claim);
-    await page.getByRole('button', { name: 'A4 報表' }).click();
+    await page.getByRole('button', { name: '預覽和解書' }).click();
+    await page.locator('#report-type').selectOption('calculation');
     await page.locator('#report-preview').getByText('跨頁驗證項目 55', { exact: true }).waitFor();
     const pdf = await page.pdf({ path: path('multipage-test.pdf'), preferCSSPageSize: true, printBackground: true });
     assert.ok((pdf.toString('latin1').match(/\/Type \/Page\b/g)?.length ?? 0) > 1);
@@ -403,6 +405,7 @@ test('和解範本各自保存選定項目與付款，單案可輸出兩種 A4 �
     assert.doesNotMatch(await preview.innerText(), /私用|個人佐證文字|第一期 4500/);
     assert.match(await table.locator('tfoot').innerText(), /已填項目抵銷小計\s+甲方給付乙方\s+25,654[\s\S]*本次約定給付總額\s+甲方給付乙方\s+25,654/);
     assert.match(await preview.locator('.paper-payment').innerText(), /約定金額　新臺幣 25,654 元整/);
+    const settlementMarkup = await page.locator('#print-report').innerHTML();
     const annexTotals = preview.locator('.report-annex').getByRole('table', { name: '賠償試算結果' }).locator('tfoot');
     assert.match(await annexTotals.innerText(), /抵銷後淨給付\s+甲方給付乙方\s+14,000/);
     assert.doesNotMatch(await annexTotals.innerText(), /25,654/);
@@ -417,6 +420,11 @@ test('和解範本各自保存選定項目與付款，單案可輸出兩種 A4 �
       assert.ok(Math.abs(Math.min(width, height) - 595) < 2 && Math.abs(Math.max(width, height) - 842) < 2);
       assert.equal(printed.match(/\/Type \/Page\b/g)?.length, 2);
     }
+    await page.getByRole('button', { name: '關閉' }).click();
+    await page.getByRole('button', { name: '案件試算' }).click();
+    await page.getByRole('button', { name: '預覽和解書' }).click();
+    assert.equal(await page.locator('#report-type').inputValue(), 'settlement');
+    assert.equal(await page.locator('#print-report').innerHTML(), settlementMarkup);
     await page.getByRole('button', { name: '關閉' }).click();
     await page.getByRole('button', { name: '案件管理' }).click();
     const download = page.waitForEvent('download');

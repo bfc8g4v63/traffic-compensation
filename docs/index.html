@@ -29,7 +29,7 @@
         <div><h1 id="view-title">損害賠償試算</h1><p id="view-subtitle"></p></div>
         <div class="actions top-actions">
           <button type="button" class="button" data-action="new-case">新增案件</button>
-          <button type="button" class="button primary" data-action="report" id="top-report">A4 報表</button>
+          <button type="button" class="button primary" data-action="report" id="top-report">預覽和解書</button>
         </div>
       </header>
       <div id="notice" role="status" aria-live="polite" hidden></div>
@@ -87,7 +87,7 @@
           <div id="attachments-list"></div>
         </section>
         <section class="card settlement">
-          <div class="card-heading"><h2>和解書資料</h2><button type="button" class="button primary" data-action="settlement-report">預覽和解書</button></div>
+          <div class="card-heading"><h2>和解書資料</h2></div>
           <form id="settlement-form">
             <fieldset>
               <legend>事故資料</legend>
@@ -222,7 +222,7 @@
     <div class="dialog-actions"><button type="button" class="button" data-action="close">關閉</button></div>
   </dialog>
   <dialog id="report-dialog" aria-labelledby="report-title">
-    <div class="dialog-heading"><h2 id="report-title">A4 報表預覽</h2></div>
+    <div class="dialog-heading"><h2 id="report-title">預覽和解書</h2></div>
     <div class="report-options">
       <label>文件<select id="report-type"><option value="calculation">損害賠償試算表</option><option value="settlement">交通事故和解書</option></select></label>
       <label>紙張方向<select id="report-orientation"><option value="portrait">A4 直式</option><option value="landscape">A4 橫式</option></select></label>
@@ -231,7 +231,7 @@
     <div id="report-preview" class="report-viewport" tabindex="0" aria-label="報表內容"></div>
     <div class="dialog-actions"><button type="button" class="button" data-action="close">關閉</button><button type="button" class="button primary" data-action="print">列印或另存 PDF</button></div>
   </dialog>
-  <article id="print-report" class="paper" aria-label="A4 報表"></article>
+  <article id="print-report" class="paper" aria-label="列印文件"></article>
   <noscript>啟用 JavaScript 後即可使用試算及報表功能。</noscript>
 </body>
 </html>
