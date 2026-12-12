@@ -53,7 +53,8 @@
               <div class="form-grid">
                 <label>總治療期間（月）<input name="months" type="number" min="0" max="120" step="1" required></label>
                 <label>已納入支出的期間（月）<input name="elapsed" type="number" min="0" max="120" step="1" required></label>
-                <label class="span-all">應抵扣強制險給付（元）<input name="insurance" type="number" min="0" max="999999999" step=".01" required></label>
+                <label><span id="insurance-role"></span>強制險抵扣（元）<input name="insurance" type="number" min="0" max="999999999" step=".01" required></label>
+                <label><span id="otherInsurance-role"></span>強制險抵扣（元）<input name="otherInsurance" type="number" min="0" max="999999999" step=".01" required></label>
               </div>
             </form>
           </section>
@@ -113,19 +114,19 @@
               <legend>和解方式與項目</legend>
               <label class="plan-choice">和解範本<select name="plan"><option value="">自行填寫和解範圍</option></select></label>
               <details class="plan-comparison">
-                <summary>比較四種範本</summary>
+                <summary>比較五種方案</summary>
                 <dl id="plan-comparison"></dl>
               </details>
               <div id="plan-editor" hidden>
                 <p class="help" id="plan-note"></p>
-                <div id="plan-items" class="plan-items"></div>
                 <div class="actions plan-actions" id="plan-all-actions" hidden>
-                  <button type="button" class="button" data-action="settle-all">將所有已列項目設為本次結清</button>
+                  <button type="button" class="button" data-action="settle-all">套用範本</button>
                 </div>
+                <div id="plan-items" class="plan-items"></div>
                 <p class="help" id="plan-status" aria-live="polite"></p>
               </div>
               <div class="form-grid" id="scope-fields">
-                <label class="span-all">和解範圍<select name="scope"><option value="property">財物損害部分和解，保留人身傷害</option><option value="injury">人身傷害部分和解，保留財物損害</option><option value="civil">財物及人身損害民事和解</option></select></label>
+                <label class="span-all">和解範圍<select name="scope"><option value="property">僅財物損害，保留人傷</option><option value="injury">僅人身損害，保留財損</option><option value="civil">財物及人身損害民事和解</option></select></label>
                 <p class="help span-all" id="scope-note"></p>
                 <label class="span-all">納入和解的項目<textarea name="scopeItems" rows="2" maxlength="600" placeholder="填寫雙方同意結清的項目，例如特定車輛維修費或特定期間的醫療費。"></textarea></label>
               </div>
@@ -200,7 +201,9 @@
           <option value="看護費用"></option><option value="工作收入損失"></option><option value="精神慰撫金"></option>
         </datalist>
         <label>損害類別<select name="group"></select></label>
-        <label>計算方式<select name="method"></select></label>
+        <label>損害細項<select name="category"></select></label>
+        <label class="span-all">計算方式<select name="method"></select></label>
+        <label class="span-all">發生狀態<select name="timing"><option value="">尚未確認</option><option value="occurred">已發生</option><option value="future">預估或後續支出</option></select></label>
         <label data-method="fixed income" class="span-all"><span id="item-amount-label">金額（元）</span><input type="number" name="amount" min="0" max="999999999999" step=".01" required></label>
         <label data-method="followup">每次回診費用（元）<input type="number" name="cost" min="0" max="999999999" step=".01" required></label>
         <label data-method="followup">每月回診次數<input type="number" name="visits" min="0" max="1000" step="1" required></label>

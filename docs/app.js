@@ -1,6 +1,6 @@
 import * as drive from './drive.js';
 import { allowedFile, canPreview, listFiles, packFile, removeFiles, restoreFiles, saveFiles } from './attachments.js';
-import { canConfirmFull, agreedOffset, agreementFields, BACKUP_VERSION, blankItem, calculate, formatDate, formatDetail, formatMoney, GROUPS, groupLabel, groupSide, isIncomeLoss, INSURANCE_TERMS, itemAmount, itemBasis, ITEM_DISPOSITIONS, liabilityByRole, makeCase, METHODS, parseBackup, PARTY_FIELDS, partyRoles, partyText, paymentDirection, planDispositions, planDraft, planItem, SCOPES, SETTLEMENT_PLANS, settlementParties, STORAGE_KEY } from './model.js';
+import { canConfirmFull, agreedOffset, agreementFields, BACKUP_VERSION, blankItem, calculate, formatDate, formatDetail, formatMoney, GROUPS, groupLabel, groupSide, isIncomeLoss, INSURANCE_TERMS, itemAmount, itemBasis, ITEM_DISPOSITIONS, liabilityByRole, makeCase, METHODS, parseBackup, PARTY_FIELDS, partyRoles, partyText, paymentDirection, applyPreset, categories, categoryOf, isInjury, planDraft, planItem, SCOPES, SETTLEMENT_PLANS, settlementParties, STORAGE_KEY } from './model.js';
 import { breakdown, directionLabel, escapeHtml as h, renderReport } from './report.js';
 
 const $ = (id) => document.getElementById(id);
@@ -68,6 +68,7 @@ function storeCases(next = cases) {
 function loadCases(raw) {
   if (raw === null) {
     cases = [makeCase('未命名案件')];
+    cases[0].settlement.plan = 'custom';
     activeId = cases[0].id;
     return false;
   }
@@ -120,6 +121,8 @@ function refreshRoleLabels(claim) {
   filter.innerHTML = '<option value="">全部類別</option>' + markup;
   filter.value = previous;
   itemForm.elements.group.innerHTML = markup;
+  $('insurance-role').textContent = roles.a;
+  $('otherInsurance-role').textContent = roles.b;
   for (const { role, side } of settlementParties(draft)) {
     const party = $(`party-${side}`);
     $(`party-${side}-heading`).textContent = role;
@@ -139,7 +142,7 @@ function refreshItems() {
   const query = normalize($('item-search').value);
   const group = $('group-filter').value;
   const found = claim.items.filter((item) =>
-    (!group || item.group === group) && normalize(`${partyText(item.name, roles)} ${partyText(item.evidence, roles)} ${groupLabel(item.group, roles)}`).includes(query))
+    (!group || item.group === group) && normalize(`${partyText(item.name, roles)} ${partyText(item.evidence, roles)} ${categoryOf(item)} ${groupLabel(item.group, roles)}`).includes(query))
     .sort((a, b) => roleOrder(a.group, roles) - roleOrder(b.group, roles));
   $('item-count').textContent = `${found.length} 筆`;
   $('item-table').innerHTML = !found.length
@@ -147,7 +150,7 @@ function refreshItems() {
     : `<table class="records item-records" aria-label="損害明細"><colgroup><col><col><col><col></colgroup>
       <thead><tr><th scope="col">項目及類別</th><th scope="col">計算依據與佐證</th><th scope="col" class="amount-cell">金額（元）</th><th scope="col" class="action-cell">操作</th></tr></thead>
       <tbody>${found.map((item) => `<tr>
-      <td><span class="record-name">${h(partyText(item.name, roles))}</span><span class="record-meta">${groupLabel(item.group, roles)}</span></td>
+      <td><span class="record-name">${h(partyText(item.name, roles))}</span><span class="record-meta">${groupLabel(item.group, roles)} · ${categoryOf(item)}</span></td>
       <td class="secondary-cell">${itemBasis(item, claim)}${item.evidence ? `<span class="record-meta">${h(partyText(item.evidence, roles))}</span>` : ''}</td>
       <td class="amount-cell">${formatMoney(itemAmount(item, claim))}</td>
       <td class="action-cell"><div class="actions">${action('edit-item', '編輯', item.id)}${action('delete-item', '刪除', item.id, 'text-danger')}</div></td></tr>`).join('')}</tbody></table>`;
@@ -227,7 +230,9 @@ function refreshDraft() {
   $('scope-fields').hidden = Boolean(plan);
   $('plan-editor').hidden = !plan;
   control.paymentMode.value = (plan ?? draft).paymentMode ?? 'ratio';
-  $('plan-all-actions').hidden = draft.plan !== 'full' || !current().items.length;
+  $('plan-all-actions').hidden = !plan || draft.plan === 'custom' || !current().items.length;
+  $('plan-all-actions').querySelector('button').textContent = draft.plan === 'full'
+    ? '將所有已列項目設為本次結清' : '套用範本';
   $('plan-note').textContent = plan ? SETTLEMENT_PLANS[draft.plan].description : '';
   for (const summary of $('plan-comparison').querySelectorAll('[data-plan-summary]')) {
     const saved = draft.plans[summary.dataset.planSummary];
@@ -251,16 +256,16 @@ function refreshPlanItems(claim) {
   const items = [...claim.items].sort((a, b) => roleOrder(a.group, roles) - roleOrder(b.group, roles));
   $('plan-items').innerHTML = items.map((item) => {
     const { disposition, amount, details } = planItem(plan, item);
-    const states = planDispositions(draft.plan, item.group);
     const disabled = disposition === 'reserved' ? ' disabled' : '';
     return `<div class="plan-item" data-item-id="${h(item.id)}" role="group" aria-labelledby="plan-item-${h(item.id)}">
       <div class="plan-item-heading"><strong id="plan-item-${h(item.id)}">${h(partyText(item.name, roles))}</strong>
-        <span class="record-meta">${groupLabel(item.group, roles)} · 原始試算 ${formatMoney(itemAmount(item, claim))} 元</span></div>
-      ${states.length === 1 ? '<p class="plan-reserved">保留另議</p>' : `
-        <label>本次處理<select data-plan-field="disposition">${states.map((state) =>
-          `<option value="${state}"${state === disposition ? ' selected' : ''}>${ITEM_DISPOSITIONS[state]}</option>`).join('')}</select></label>
+        <span class="record-meta">${groupLabel(item.group, roles)} · ${categoryOf(item)} · ${item.timing === 'occurred' ? '已發生' : item.timing === 'future' ? '預估' : '未確認'} · 原始試算 ${formatMoney(itemAmount(item, claim))} 元</span></div>
+      <div class="dispositions" role="radiogroup" aria-label="本次處理">
+        ${['settled', 'advance', 'reserved'].map(state =>
+          `<label><input type="radio" name="choice-${h(item.id)}" data-plan-field="disposition" value="${state}"${state === disposition ? ' checked' : ''}>${ITEM_DISPOSITIONS[state]}</label>`).join('')}
+      </div>
         <label>個別約定金額（肇責分攤前，元）<input type="number" min="0" max="999999999999" step="1" data-plan-field="amount" value="${h(amount)}"${disabled}></label>
-        <label class="plan-item-details">約定期間或範圍<input type="text" maxlength="200" data-plan-field="details" value="${h(details)}"${disabled}></label>`}
+        <label class="plan-item-details">約定期間或範圍<input type="text" maxlength="200" data-plan-field="details" value="${h(details)}"${disabled}></label>
       </div>`;
   }).join('') || '<p class="empty">請在「案件試算」新增損害項目。</p>';
 }
@@ -290,7 +295,7 @@ function savePlanItem(claim, target) {
 
   if (key === 'disposition') {
     plan.fullConfirmed = false;
-    for (const control of row.querySelectorAll('input')) {
+    for (const control of row.querySelectorAll('input:not([type="radio"])')) {
       control.value = planItem(plan, item)[control.dataset.planField];
       control.disabled = entry.disposition === 'reserved';
       control.removeAttribute('aria-invalid');
@@ -370,6 +375,7 @@ caseForm.addEventListener('submit', (event) => {
   if (caseEditId) Object.assign(current(), { name, date, notes });
   else {
     const claim = makeCase(name, date, notes);
+    claim.settlement.plan = 'custom';
     cases.push(claim);
     activeId = claim.id;
   }
@@ -380,9 +386,12 @@ caseForm.addEventListener('submit', (event) => {
   touch(current());
 });
 
-function refreshMethod() {
+function refreshMethod(category = itemForm.elements.category.value) {
   const control = itemForm.elements;
-  const fixedOnly = control.group.value !== 'injury';
+  const fixedOnly = !isInjury(control.group.value);
+  const choices = categories(control.group.value);
+  control.category.replaceChildren(...choices.map(label => new Option(label, label)));
+  if (choices.includes(category)) control.category.value = category;
   if (fixedOnly) control.method.value = 'fixed';
   control.method.disabled = fixedOnly;
   $('income-note').hidden = !isIncomeLoss({ method: control.method.value });
@@ -398,12 +407,26 @@ function openItemDialog(item) {
   itemEditId = initial.id;
   itemForm.reset();
   fillForm(itemForm, initial);
-  refreshMethod();
+  refreshMethod(categoryOf(initial));
   $('item-dialog-title').textContent = item ? '編輯項目' : '新增項目';
   $('item-dialog').showModal();
 }
 
-itemForm.addEventListener('change', refreshMethod);
+itemForm.addEventListener('change', ({ target }) => {
+  const fields = itemForm.elements;
+  if (target === fields.category) {
+    if (target.value === '工作收入損失') fields.method.value = 'income';
+    else if (target.value !== '醫療相關費用' || fields.method.value !== 'followup') fields.method.value = 'fixed';
+  }
+  if (target === fields.method) {
+    if (isIncomeLoss({ method: target.value })) fields.category.value = '工作收入損失';
+    else if (target.value === 'followup') {
+      fields.category.value = '醫療相關費用';
+      fields.timing.value = 'future';
+    } else if (fields.category.value === '工作收入損失') fields.category.value = '未分類';
+  }
+  refreshMethod();
+});
 itemForm.addEventListener('submit', (event) => {
   event.preventDefault();
   const fields = itemForm.elements;
@@ -416,6 +439,7 @@ itemForm.addEventListener('submit', (event) => {
   const claim = current();
   const item = {
     id: itemEditId, name, group: fields.group.value, method: fields.method.value,
+    category: fields.category.value, timing: fields.timing.value,
     amount: fields.amount.disabled ? 0 : Number(fields.amount.value),
     cost: fields.cost.disabled ? 0 : Number(fields.cost.value), visits: fields.visits.disabled ? 1 : Number(fields.visits.value),
     days: fields.days.disabled ? 0 : Number(fields.days.value), dayAmount: fields.dayAmount.disabled ? 0 : Number(fields.dayAmount.value),
@@ -791,10 +815,8 @@ function handleClick(event) {
     case 'settle-all': {
       const claim = current();
       const plan = editPlan(claim.settlement);
-      plan.fullConfirmed = false;
-      plan.items = Object.fromEntries(claim.items.map((item) => [
-        item.id, { ...planItem(plan, item), disposition: 'settled' },
-      ]));
+      if (Object.keys(plan.items).length && !window.confirm('重新套用將重設本方案的逐項選擇，並清除改為保留的項目金額與範圍。確定套用？')) break;
+      applyPreset(claim, plan);
       refreshPlanItems(claim);
       refreshDraft();
       touch(claim);
@@ -853,7 +875,9 @@ document.addEventListener('wheel', (event) => {
 }, { passive: false });
 
 itemForm.elements.method.innerHTML = options(METHODS);
-draftForm.elements.insuranceTerms.insertAdjacentHTML('beforeend', options(INSURANCE_TERMS));
+draftForm.elements.insuranceTerms.insertAdjacentHTML('beforeend', options({
+  ...INSURANCE_TERMS, included: '和解金額含強制險給付',
+}));
 for (const party of ['a', 'b']) {
   $(`party-${party}`).insertAdjacentHTML('beforeend', Object.entries(PARTY_FIELDS).map(([key, label]) =>
     `<label>${label}${key === 'Agent' ? '（如有）' : ''}<input name="${party + key}" ${key === 'Phone' ? 'type="tel"' : ''} maxlength="${key === 'Address' ? 200 : key === 'PoliceRef' ? 50 : 100}"></label>`).join(''));

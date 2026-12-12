@@ -1,8 +1,41 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BACKUP_VERSION, blankItem, calculate, formatMoney, itemAmount, parseBackup, planDraft } from '../docs/model.js';
+import { agreementFields, applyPreset, BACKUP_VERSION, blankItem, calculate, formatMoney, itemAmount, parseBackup, planDraft } from '../docs/model.js';
 import { renderReport } from '../docs/report.js';
 import { testCase } from './fixture.mjs';
+
+test('雙方人傷分別扣抵保險、逐項套用範本與備份還原', () => {
+  const claim = testCase();
+  claim.items = [
+    { ...blankItem(), name: '甲薪資', method: 'income', amount: 10000, timing: 'occurred' },
+    { ...blankItem(), name: '乙薪資', method: 'income', group: 'otherInjury', amount: 8000, timing: 'occurred' },
+    { ...blankItem(), name: '車損', group: 'own', amount: 3000, timing: 'future' },
+  ];
+  claim.insurance = 500;
+  claim.otherInsurance = 1000;
+  const draft = claim.settlement;
+  draft.plan = 'selected';
+  const plan = draft.plans.selected = planDraft(draft);
+  applyPreset(claim, plan);
+  assert.equal(Object.keys(plan.items).length, 2);
+  for (let percent = 0; percent <= 100; percent++) {
+    claim.liability = percent;
+    const net = Math.max(0, 100 * percent - 500) - Math.max(0, 80 * (100 - percent) - 1000);
+    assert.equal(agreementFields(claim).amount, Math.abs(net));
+    assert.equal(agreementFields(claim).direction, net > 0 ? 'b-to-a' : net < 0 ? 'a-to-b' : 'none');
+  }
+  const restored = parseBackup({ version: BACKUP_VERSION, cases: [claim] })[0];
+  assert.equal(restored.otherInsurance, 1000);
+  assert.equal(restored.items[1].timing, 'occurred');
+  const report = renderReport(restored, 'settlement');
+  assert.match(report, /人身損害部分和解書/);
+  assert.equal(report.match(/工作收入損失合計/g).length, 2);
+  assert.doesNotMatch(report, /甲薪資|乙薪資/);
+  draft.plan = 'advance';
+  const advance = draft.plans.advance = planDraft(draft);
+  applyPreset(claim, advance);
+  assert.match(renderReport(claim, 'settlement'), /<h2>交通事故先行給付協議書/);
+});
 
 test('all 101 liability percentages offset property and other losses in reports', () => {
   const claim = testCase();
@@ -139,6 +172,8 @@ test('plan backups keep separate terms and reject incompatible or missing damage
   assert.match(property, /財物損害部分和解書[\s\S]*&lt;特定項目&gt;[\s\S]*9,500/);
   assert.doesNotMatch(property, /指定期間|<特定項目>/);
   draft.plans.vehicle.items[injury.id] = draft.plans.advance.items[injury.id];
+  assert.match(renderReport(read(), 'settlement'), /部分和解及先行給付協議書/);
+  draft.plans.vehicle.items[injury.id] = { disposition: 'invalid', amount: '', details: '' };
   assert.throws(read);
   delete draft.plans.vehicle.items[injury.id];
   claim.items.splice(2, 1);

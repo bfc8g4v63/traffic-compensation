@@ -134,7 +134,7 @@ for (const [name, width, height] of dimensions) {
       await page.getByRole('button', { name: '關閉' }).click();
       await page.getByRole('button', { name: '佐證與和解' }).click();
       await screen(page);
-      await page.getByText('比較四種範本', { exact: true }).click();
+      await page.getByText('比較五種方案', { exact: true }).click();
       await page.getByLabel('和解範本').selectOption('full');
       const all = page.getByRole('button', { name: '將所有已列項目設為本次結清' });
       await all.scrollIntoViewIfNeeded();
@@ -216,6 +216,7 @@ test('案件、明細、日期滾輪、附件與備份可在瀏覽器操作', as
     await page.locator('#settlement-form').getByLabel('主要求償人稱謂').selectOption('b');
     await page.getByRole('heading', { name: '乙方', exact: true }).waitFor();
     assert.equal(await page.locator('#party-a [name="aName"]').inputValue(), '我方測試姓名');
+    await page.getByLabel('和解範本').selectOption('');
     await page.getByLabel('金額計算方式').selectOption('fixed');
     await page.getByLabel('付款方向').selectOption('b-to-a');
     await page.getByLabel('約定和解金額').fill('2000');
@@ -268,6 +269,45 @@ test('案件、明細、日期滾輪、附件與備份可在瀏覽器操作', as
       await row.waitFor({ state: 'detached' });
     } finally {
       await other.context.close();
+    }
+  } finally {
+    await context.close();
+  }
+});
+
+test('窄螢幕雙方人傷、範本與逐項調整同步到和解書', async () => {
+  const { page, context } = await fresh({ viewport: { width: 320, height: 740 } });
+  try {
+    await page.locator('#liability-a').fill('40');
+    await page.locator('[name="otherInsurance"]').fill('300');
+    for (const [group, name, timing] of [['injury', '甲方看診', 'future'], ['otherInjury', '乙方看診', 'occurred']]) {
+      await page.getByRole('button', { name: '新增項目' }).click();
+      const form = page.locator('#item-form');
+      await form.locator('[name="name"]').fill(name);
+      await form.locator('[name="group"]').selectOption(group);
+      await form.getByLabel('損害細項').selectOption('醫療相關費用');
+      await form.getByLabel('發生狀態').selectOption(timing);
+      await form.locator('[name="amount"]').fill('5000');
+      await screen(page);
+      await form.getByRole('button', { name: '儲存項目' }).click();
+    }
+    await page.reload();
+    await page.getByRole('button', { name: '佐證與和解' }).click();
+    const template = page.getByLabel('和解範本');
+    assert.equal(await template.inputValue(), 'custom');
+    assert.equal(await page.getByRole('radio', { name: '保留另議', checked: true }).count(), 2);
+    await template.selectOption('selected');
+    await page.getByRole('button', { name: '套用範本' }).click();
+    assert.equal(await page.getByLabel('約定和解金額').inputValue(), '1700');
+    const row = page.getByRole('group', { name: '甲方看診', exact: true });
+    await row.getByLabel('本次結清').check();
+    assert.equal(await page.getByLabel('約定和解金額').inputValue(), '1300');
+    await page.getByRole('button', { name: '預覽和解書' }).click();
+    for (const orientation of ['portrait', 'landscape']) {
+      await page.locator('#report-orientation').selectOption(orientation);
+      await page.locator(`#report-preview [data-orientation="${orientation}"]`).waitFor();
+      assert.match(await page.locator('#report-preview .paper-payment').innerText(), /乙方給付甲方.*1,300 元整/);
+      await screen(page);
     }
   } finally {
     await context.close();
@@ -364,24 +404,24 @@ test('和解範本各自保存選定項目與付款，單案可輸出兩種 A4 �
     const vehicle = page.getByRole('group', { name: '車輛維修', exact: true });
     const medical = page.getByRole('group', { name: '醫療支出', exact: true });
     const other = page.getByRole('group', { name: '其他財物損失', exact: true });
-    const disposition = (row) => row.getByLabel('本次處理');
+    const disposition = (row) => row.locator('input[type=radio]:checked');
     await template.selectOption('vehicle');
     assert.equal(await disposition(vehicle).inputValue(), 'reserved');
-    await disposition(vehicle).selectOption('settled');
+    await vehicle.locator('input[value="settled"]').check();
     assert.equal(await disposition(other).inputValue(), 'reserved');
-    assert.equal(await disposition(medical).count(), 0);
+    assert.equal(await disposition(medical).inputValue(), 'reserved');
     await page.getByLabel('金額計算方式').selectOption('fixed');
     await total.fill('9000');
     await page.getByLabel('給付方式').selectOption('分期給付（另列約定）');
     await page.getByLabel('匯款及分期細節').fill('第一期 4500 元，第二期 4500 元');
     await template.selectOption('selected');
-    await disposition(medical).selectOption('settled');
+    await medical.locator('input[value="settled"]').check();
     await medical.getByLabel('約定期間或範圍').fill('僅限已發生之支出');
     await template.selectOption('advance');
     assert.equal(await total.inputValue(), '');
-    await disposition(vehicle).selectOption('settled');
+    await vehicle.locator('input[value="settled"]').check();
     await vehicle.getByLabel('個別約定金額').fill('0');
-    await disposition(medical).selectOption('advance');
+    await medical.locator('input[value="advance"]').check();
     await medical.getByLabel('個別約定金額').fill('25654');
     await medical.getByLabel('約定期間或範圍').fill('截至指定日期之醫療支出');
     assert.equal(await total.isDisabled(), true);
@@ -397,8 +437,8 @@ test('和解範本各自保存選定項目與付款，單案可輸出兩種 A4 �
     assert.equal(await template.inputValue(), 'advance');
     assert.equal(await total.inputValue(), '25654');
     assert.equal(await medical.getByLabel('個別約定金額').inputValue(), '25654');
-    await page.getByText('比較四種範本', { exact: true }).click();
-    assert.match(await page.locator('#plan-comparison').innerText(), /車損先行[\s\S]*約定實付 9,000 元[\s\S]*車損及人傷先行給付[\s\S]*約定實付 25,654 元/);
+    await page.getByText('比較五種方案', { exact: true }).click();
+    assert.match(await page.locator('#plan-comparison').innerText(), /財物損害先行和解[\s\S]*約定實付 9,000 元[\s\S]*部分和解及先行給付[\s\S]*約定實付 25,654 元/);
     await page.getByRole('button', { name: '預覽和解書' }).click();
     const preview = page.locator('#report-preview');
     const table = preview.getByRole('table', { name: '本次和解與給付明細' });

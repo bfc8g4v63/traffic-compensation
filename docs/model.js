@@ -4,8 +4,18 @@ export const GROUPS = {
   own: '財物損害',
   other: '財物損害',
   injury: '人身損害',
+  otherInjury: '人身損害',
 };
-export const groupSide = (group) => group === 'other' ? 'b' : 'a';
+export const groupSide = group => ['other', 'otherInjury'].includes(group) ? 'b' : 'a';
+export const isInjury = group => group === 'injury' || group === 'otherInjury';
+export const categories = group => isInjury(group)
+  ? ['未分類', '其他損害', '醫療相關費用', '工作收入損失', '生活必要支出', '勞動能力減損', '精神慰撫金']
+  : ['未分類', '其他財物損害', '車輛損害', '其他損害'];
+export function categoryOf(item) {
+  if (isIncomeLoss(item)) return '工作收入損失';
+  if (item.method === 'followup') return '醫療相關費用';
+  return item.category || categories(item.group)[0];
+}
 export const groupLabel = (group, roles) => roles[groupSide(group)] + GROUPS[group];
 export const partyText = (text, roles) => text.replace(/我方|對方/g, (word) => roles[word === '我方' ? 'a' : 'b']);
 export const METHODS = {
@@ -54,10 +64,11 @@ export const INSURANCE_TERMS = {
   written: '依其他約定欄所載',
 };
 export const SETTLEMENT_PLANS = {
-  vehicle: { name: '車損先行', description: '指定本次結清的車輛損害，其他財損及人身損害保留另議。' },
-  selected: { name: '車損及指定項目', description: '選擇本次結清的車損及其他項目，並註明適用期間或範圍。' },
-  advance: { name: '車損及人傷先行給付', description: '指定本次結清的財物損害及先行給付的人身損害，先付款列入日後結算。' },
-  full: { name: '全案和解', description: '確認全部已列項目的結清範圍，再約定一次給付或分期。' },
+  vehicle: { name: '財物損害先行和解', description: '套用後結清雙方財物損害，人身損害保留另議。' },
+  selected: { name: '已發生損害先行和解', description: '僅結清標為已發生的項目，預估或未確認的項目保留另議。' },
+  advance: { name: '部分和解及先行給付', description: '已發生的財損結清，已發生的人身損害先行給付，請逐筆填寫給付金額。' },
+  full: { name: '全部民事損害和解', description: '將全部項目列為結清後，仍須另行確認全部民事損害均結清。' },
+  custom: { name: '自訂和解範圍', description: '新增項目預設保留另議。請逐項選擇處理方式及約定範圍。' },
 };
 export const ITEM_DISPOSITIONS = {
   reserved: '保留另議',
@@ -75,10 +86,26 @@ const DRAFT_DEFAULTS = {
   plan: '', fullConfirmed: false,
 };
 
-export function planDispositions(plan, group) {
-  if (group !== 'injury') return ['reserved', 'settled'];
-  if (plan === 'vehicle') return ['reserved'];
-  return ['reserved', plan === 'advance' ? 'advance' : 'settled'];
+export function applyPreset(claim, plan) {
+  const key = claim.settlement.plan;
+  const entries = [];
+  for (const item of claim.items) {
+    const property = !isInjury(item.group);
+    const occurred = item.timing === 'occurred';
+    const include = key === 'full' || (key === 'vehicle' && property) ||
+      (occurred && ['selected', 'advance'].includes(key));
+    if (!include) continue;
+    const disposition = key === 'advance' && !property ? 'advance' : 'settled';
+    const previous = planItem(plan, item);
+    entries.push([item.id, { disposition, details: previous.details,
+      amount: previous.disposition === disposition ? previous.amount : '' }]);
+  }
+  plan.fullConfirmed = false;
+  plan.items = Object.fromEntries(entries);
+  if (plan.direction === 'none' && entries.some(([, entry]) => entry.disposition === 'advance')) {
+    plan.direction = '';
+    plan.amount = '';
+  }
 }
 
 export function planDraft(draft) {
@@ -102,7 +129,7 @@ export function agreedOffset(claim, plan, draft = claim.settlement) {
   const items = [];
   for (const item of claim.items) {
     if (!plan) {
-      if (draft.scope === 'civil' || (draft.scope === 'injury') === (item.group === 'injury')) items.push(item);
+      if (draft.scope === 'civil' || (draft.scope === 'injury') === isInjury(item.group)) items.push(item);
       continue;
     }
     const entry = planItem(plan, item);
@@ -110,13 +137,18 @@ export function agreedOffset(claim, plan, draft = claim.settlement) {
     items.push(entry.amount === '' ? item : { ...item, method: 'fixed', amount: entry.amount });
   }
   if (!items.length) return { count: 0, amount: '', direction: '' };
-  const net = calculate({ ...claim, items, insurance: settlementInsurance(claim, items, settings) }).net;
+  const net = calculate({ ...claim, items, ...settlementInsurance(claim, items, settings) }).net;
   return { count: items.length, amount: Math.abs(net), direction: net > 0 ? 'b-to-a' : net < 0 ? 'a-to-b' : 'none' };
 }
 
 export function settlementInsurance(claim, items, payment) {
   const ids = new Set(items.map(item => item.id));
-  return payment.insuranceTerms !== 'separate' && claim.items.every(item => item.group !== 'injury' || ids.has(item.id)) ? claim.insurance : 0;
+  const included = group => payment.insuranceTerms !== 'separate' &&
+    claim.items.every(item => item.group !== group || ids.has(item.id));
+  return {
+    insurance: included('injury') ? claim.insurance : 0,
+    otherInsurance: included('otherInjury') ? claim.otherInsurance ?? 0 : 0,
+  };
 }
 
 export function agreementFields(claim) {
@@ -149,7 +181,7 @@ export function blankSettlement() {
 }
 
 export function makeCase(name = '新案件', date = '', notes = '') {
-  return { id: crypto.randomUUID(), name, date, notes, liability: 100, months: 0, elapsed: 0, insurance: 0, items: [], settlement: blankSettlement(), updatedAt: new Date().toISOString() };
+  return { id: crypto.randomUUID(), name, date, notes, liability: 100, months: 0, elapsed: 0, insurance: 0, otherInsurance: 0, items: [], settlement: blankSettlement(), updatedAt: new Date().toISOString() };
 }
 
 export function itemAmount(item, claim) {
@@ -170,7 +202,7 @@ export function itemBasis(item, claim) {
 }
 
 export function calculate(claim) {
-  const groups = { own: 0, other: 0, injury: 0 };
+  const groups = { own: 0, other: 0, injury: 0, otherInjury: 0 };
   for (const item of claim.items) groups[item.group] += itemAmount(item, claim);
   const liability = claim.liability / 100;
   const ownLiability = 100 - claim.liability;
@@ -180,10 +212,13 @@ export function calculate(claim) {
   const insuranceApplied = Math.min(claim.insurance, injuryBeforeInsurance);
   const injuryReceivable = injuryBeforeInsurance - insuranceApplied;
   const payableToClaimant = roundDollar(ownPropertyReceivable + injuryReceivable);
-  const payableToOther = roundDollar(otherPropertyPayable);
-  const propertyNet = roundDollar(ownPropertyReceivable) - payableToOther;
+  const otherInjuryBeforeInsurance = groups.otherInjury * ownLiability / 100;
+  const otherInsuranceApplied = Math.min(claim.otherInsurance ?? 0, otherInjuryBeforeInsurance);
+  const payableToOther = roundDollar(otherPropertyPayable + (otherInjuryBeforeInsurance - otherInsuranceApplied));
+  const propertyNet = roundDollar(ownPropertyReceivable) - roundDollar(otherPropertyPayable);
   return {
     groups, ownLiability, ownPropertyReceivable, otherPropertyPayable, propertyNet,
+    otherInjuryBeforeInsurance, otherInsuranceApplied,
     injuryBeforeInsurance, insuranceApplied, injuryReceivable,
     original: groups.own + groups.injury,
     payableToClaimant, payableToOther, net: payableToClaimant - payableToOther,
@@ -203,7 +238,9 @@ const distinctIds = (entries) => new Set(entries.map(({ id }) => id)).size === e
 function validItem(item) {
   return item && validId(item.id) && validText(item.name, 100) && item.name.trim() &&
     Object.hasOwn(GROUPS, item.group) && Object.hasOwn(METHODS, item.method) &&
-    (item.group === 'injury' || item.method === 'fixed') && validNumber(item.amount, 0, 999999999999) &&
+    (item.category === '' || categories(item.group).includes(item.category)) &&
+    ['', 'occurred', 'future'].includes(item.timing ?? '') &&
+    (isInjury(item.group) || item.method === 'fixed') && validNumber(item.amount, 0, 999999999999) &&
     validAmount(item.cost) && validInteger(item.visits, 0, 1000) && validNumber(item.days, 0, 366) &&
     validAmount(item.dayAmount) && validText(item.evidence, 500);
 }
@@ -233,7 +270,7 @@ function validPlans(plans, items) {
     Object.entries(plan.items).every(([id, entry]) => {
       const item = byId.get(id);
       return item && isRecord(entry) && entry.disposition !== 'reserved' &&
-        planDispositions(key, item.group).includes(entry.disposition) &&
+        ['settled', 'advance'].includes(entry.disposition) &&
         (entry.disposition !== 'advance' || plan.direction !== 'none') &&
         validAgreedAmount(entry.amount) && validText(entry.details, 200) &&
         Object.keys(entry).every((field) => ['disposition', 'amount', 'details'].includes(field));
@@ -258,7 +295,7 @@ export function parseBackup(data) {
   const validCase = (claim) => claim && validId(claim.id) && validText(claim.name, 100) && claim.name.trim() &&
     validDate(claim.date) && validText(claim.notes, 2000) &&
     validInteger(claim.liability, 0, 100) && validInteger(claim.months, 0, 120) &&
-    validInteger(claim.elapsed, 0, claim.months) && validAmount(claim.insurance) &&
+    validInteger(claim.elapsed, 0, claim.months) && validAmount(claim.insurance) && validAmount(claim.otherInsurance ?? 0) &&
     typeof claim.updatedAt === 'string' && Number.isFinite(Date.parse(claim.updatedAt)) &&
     Array.isArray(claim.items) && claim.items.every(validItem) && distinctIds(claim.items) &&
     validSettlement(claim.settlement, claim.items);
@@ -278,14 +315,14 @@ function normalizeCase(claim, version) {
       if (!validAmount(claim.salary) || !validInteger(claim.divisor, 1, 366) ||
           !validNumber(days, 0, 366) || !validInteger(item.wageLoss, 0, 100)) return null;
       const amount = Math.round(claim.salary / claim.divisor * days * item.wageLoss) / 100;
-      return { id, name, group, method: 'income', amount, cost, visits, days: 0, dayAmount: 0, evidence };
+      return { id, name, group, category: '工作收入損失', timing: '', method: 'income', amount, cost, visits, days: 0, dayAmount: 0, evidence };
     }
     const dayAmount = version === 1 ? 0 : item.dayAmount;
-    return { id, name, group, method: item.method, amount: item.amount, cost, visits, days, dayAmount, evidence };
+    return { id, name, group, category: item.category ?? '', timing: item.timing ?? '', method: item.method, amount: item.amount, cost, visits, days, dayAmount, evidence };
   });
   const defaults = blankSettlement();
   const savedDraft = { ...DRAFT_DEFAULTS, plans: {}, ...claim.settlement };
   const settlement = claim.settlement === undefined && version === 1 ? defaults
     : Object.fromEntries(Object.keys(defaults).map((key) => [key, savedDraft[key]]));
-  return { id, name, date, notes, liability, months, elapsed, insurance, items, settlement, updatedAt };
+  return { id, name, date, notes, liability, months, elapsed, insurance, otherInsurance: claim.otherInsurance ?? 0, items, settlement, updatedAt };
 }

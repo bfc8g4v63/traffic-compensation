@@ -68,6 +68,9 @@ h1 { font-size: clamp(1.65rem, 2.8vw, 2.2rem); line-height: 1.25; font-weight: 8
 .actions { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; }
 .top-actions { flex: none; }
 @media screen {
+  html { scroll-padding-top: 104px; }
+  @media (max-width: 680px) { html { scroll-padding-top: 160px; } }
+  #view-subtitle { max-height: 3em; overflow: auto; }
   .topbar:has(#top-report:not([hidden])) { position: sticky; top: 0; z-index: 4; background: #edf1f4; padding-block: 6px; }
 }
 .button {
@@ -184,11 +187,21 @@ legend { padding: 0 6px; font-weight: 750; }
 .plan-comparison dd { margin: 3px 0 0; color: var(--muted); }
 .plan-comparison .plan-comparison-amount { color: var(--ink); font-variant-numeric: tabular-nums; }
 .plan-items { display: grid; gap: 8px; }
-.plan-item { display: grid; grid-template-columns: minmax(0, 1.2fr) repeat(2, minmax(0, 1fr)); align-items: start; gap: 8px 12px; border: 1px solid var(--stroke); border-radius: 7px; padding: 10px 12px; }
-.plan-item-heading { min-width: 0; overflow-wrap: anywhere; }
-.plan-item-details { grid-column: 2 / -1; }
+.plan-item { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 10px 12px; border: 1px solid var(--stroke); border-radius: 7px; padding: 12px; }
+.plan-item-heading, .dispositions { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
+.dispositions { display: flex; flex-wrap: wrap; gap: 6px; }
+.dispositions label { display: flex; justify-content: center; align-items: center; gap: 6px; flex: 1 0 7rem; min-height: 44px; padding: 6px; border: 1px solid var(--stroke); border-radius: 6px; cursor: pointer; }
+.dispositions label:has(:checked) { background: #e6f3fa; border-color: var(--accent); color: #124664; }
+.dispositions input[type="radio"] { margin: 0; width: 17px; min-height: 17px; height: 17px; accent-color: var(--accent); cursor: pointer; }
+#item-form label:has([name="category"]), #item-form label:has([name="group"]) { grid-column: 1 / -1; }
+#settlement-form label:has(select) { grid-column: 1 / -1; }
+#settlement-form select, #item-form select { font-size: .93rem; }
+@media (max-width: 520px) {
+  #plan-items .plan-item, #settlement-form .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .dispositions label { flex-basis: 100%; }
+  #settlement-form select, #item-form select { font-size: .875rem; padding-inline: 6px 26px; }
+}
 .plan-item input:disabled { background: #f4f7f9; }
-.plan-reserved { grid-column: 2 / -1; align-self: center; color: var(--muted); font-size: .9rem; }
 .plan-actions { margin: 12px 0; }
 .plan-actions .button { white-space: normal; }
 #plan-status, #agreed-amount-note { margin-block: 4px; }
@@ -281,7 +294,6 @@ table tr > :is(th, td):nth-child(n+2) { text-align: center; }
   .records .actions { justify-content: center; padding-top: 5px; }
   .party-grid { grid-template-columns: minmax(0, 1fr); }
   .plan-item { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .plan-item-heading, .plan-item-details, .plan-reserved { grid-column: 1 / -1; }
   .plan-comparison dl { grid-template-columns: minmax(0, 1fr); }
   .attachment-row { grid-template-columns: minmax(0, 1fr); padding-block: 10px; }
   .paper .report-meta { grid-template-columns: minmax(0, 1fr); }
